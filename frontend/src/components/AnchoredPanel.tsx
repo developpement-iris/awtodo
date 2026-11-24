@@ -1,4 +1,4 @@
-import { type ReactNode, type RefObject, useLayoutEffect, useState } from "react";
+import { type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 interface AnchoredPanelProps {
@@ -21,6 +21,8 @@ const MARGIN = 4;
  */
 export function AnchoredPanel({ anchorRef, onClose, children, width = "anchor", className }: AnchoredPanelProps) {
   const [style, setStyle] = useState<React.CSSProperties | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const placeRef = useRef<() => void>(() => {});
 
   useLayoutEffect(() => {
     const anchor = anchorRef.current;
@@ -30,9 +32,14 @@ export function AnchoredPanel({ anchorRef, onClose, children, width = "anchor", 
       const rect = anchor!.getBoundingClientRect();
       const spaceBelow = window.innerHeight - rect.bottom;
       const openUp = spaceBelow < 260 && rect.top > spaceBelow;
+      // En largeur `auto`, le panneau peut être plus large que son ancre :
+      // on borne avec sa largeur réelle (mesurée après le premier rendu),
+      // sinon un menu ouvert près du bord droit sort de l'écran.
+      const panelWidth =
+        width === "auto" ? (panelRef.current?.getBoundingClientRect().width ?? rect.width) : rect.width;
       const next: React.CSSProperties = {
         position: "fixed",
-        left: Math.max(MARGIN, Math.min(rect.left, window.innerWidth - rect.width - MARGIN)),
+        left: Math.max(MARGIN, Math.min(rect.left, window.innerWidth - panelWidth - MARGIN)),
         maxHeight: `${Math.max(160, (openUp ? rect.top : spaceBelow) - MARGIN * 2)}px`,
       };
       if (width === "anchor") next.width = rect.width;
@@ -42,6 +49,7 @@ export function AnchoredPanel({ anchorRef, onClose, children, width = "anchor", 
       setStyle(next);
     }
 
+    placeRef.current = place;
     place();
     const handler = () => place();
     window.addEventListener("resize", handler);
@@ -51,6 +59,12 @@ export function AnchoredPanel({ anchorRef, onClose, children, width = "anchor", 
       window.removeEventListener("scroll", handler, true);
     };
   }, [anchorRef, width]);
+
+  // Second placement une fois le panneau monté, avec sa largeur réelle.
+  const mounted = style !== null;
+  useLayoutEffect(() => {
+    if (mounted && width === "auto") placeRef.current();
+  }, [mounted, width]);
 
   useLayoutEffect(() => {
     function onPointerDown(event: PointerEvent) {
@@ -73,7 +87,7 @@ export function AnchoredPanel({ anchorRef, onClose, children, width = "anchor", 
   if (!style) return null;
 
   return createPortal(
-    <div data-anchored-panel className={className} style={style}>
+    <div ref={panelRef} data-anchored-panel className={className} style={style}>
       {children}
     </div>,
     document.body,
