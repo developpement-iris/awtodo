@@ -132,8 +132,9 @@ class CommunicationApiTests(APITestCase):
         self.assertEqual(len(self.client.get(self._channels_url()).data), 0)
 
     # --- Messages ---------------------------------------------------
+    @patch("apps.communication.tasks.is_safe_external_url", return_value=(True, ""))
     @patch("apps.communication.tasks.requests.post")
-    def test_member_composes_and_sends_message(self, mock_post):
+    def test_member_composes_and_sends_message(self, mock_post, _mock_safe):
         mock_post.return_value = Mock(status_code=200, text="ok")
         channel = self._make_channel()
         self._as(self.member)
@@ -156,12 +157,13 @@ class CommunicationApiTests(APITestCase):
         self.assertEqual(payload["channel_name"], channel.teams_channel_name)
         self.assertEqual(payload["subject"], "Point")
 
+    @patch("apps.communication.tasks.is_safe_external_url", return_value=(True, ""))
     @patch("apps.communication.tasks.requests.post")
-    def test_channel_failure_does_not_block_others(self, mock_post):
+    def test_channel_failure_does_not_block_others(self, mock_post, _mock_safe):
         ok_channel = self._make_channel(label="OK", teams_channel_id="1")
         ko_channel = self._make_channel(label="KO", teams_channel_id="2")
 
-        def _side_effect(url, json, timeout):
+        def _side_effect(url, json, timeout, allow_redirects=False):
             if json["channel_id"] == "2":
                 return Mock(status_code=500, text="boom")
             return Mock(status_code=202, text="")
@@ -184,6 +186,25 @@ class CommunicationApiTests(APITestCase):
             CommunicationDelivery.objects.get(message=message, channel=ko_channel).status, "echec"
         )
 
+    @patch("apps.communication.tasks.requests.post")
+    def test_internal_webhook_url_is_blocked_ssrf(self, mock_post):
+        # Pentest 2026-11-20 (AWT-08) : un webhook pointant vers une adresse
+        # interne ne doit jamais déclencher de requête sortante.
+        channel = self._make_channel(teams_webhook_url="http://169.254.169.254/latest/meta-data/")
+        self._as(self.member)
+        with self.captureOnCommitCallbacks(execute=True):
+            r = self.client.post(
+                f"/api/v1/communication/projects/{self.project.id}/messages/",
+                {"subject": "X", "body": "Y", "channel_ids": [str(channel.id)]},
+                format="json",
+            )
+        self.assertEqual(r.status_code, 201)
+        message = CommunicationMessage.objects.get()
+        mock_post.assert_not_called()
+        delivery = CommunicationDelivery.objects.get(message=message, channel=channel)
+        self.assertEqual(delivery.status, "echec")
+        self.assertIn("refus", delivery.response_detail.lower())
+
     # --- Gabarit de payload personnalisable (session du 2026-09-28) -----
     def test_custom_payload_template_resolves_task_fields(self):
         version = ProjectVersion.objects.create(project=self.project, label="v1", is_current=True)
@@ -198,7 +219,9 @@ class CommunicationApiTests(APITestCase):
                 "inconnu": "{{task.champ_qui_n_existe_pas}}",
             }
         )
-        with patch("apps.communication.tasks.requests.post") as mock_post:
+        with patch("apps.communication.tasks.requests.post") as mock_post, patch(
+            "apps.communication.tasks.is_safe_external_url", return_value=(True, "")
+        ):
             mock_post.return_value = Mock(status_code=200, text="ok")
             self._as(self.member)
             with self.captureOnCommitCallbacks(execute=True):
@@ -406,8 +429,9 @@ class TeamScopedChannelApiTests(APITestCase):
         self.assertEqual(r.status_code, 204)
         self.assertEqual(CommunicationChannel.all_objects.get(id=channel_id).status, "archived")
 
+    @patch("apps.communication.tasks.is_safe_external_url", return_value=(True, ""))
     @patch("apps.communication.tasks.requests.post")
-    def test_compose_can_target_a_team_channel_from_sibling_project(self, mock_post):
+    def test_compose_can_target_a_team_channel_from_sibling_project(self, mock_post, _mock_safe):
         mock_post.return_value = Mock(status_code=200, text="ok")
         self._as(self.manager_a)
         create_resp = self.client.post(self._channels_url(self.project_a), self._payload(), format="json")

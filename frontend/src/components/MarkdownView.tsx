@@ -12,6 +12,16 @@ const INLINE_PATTERN = /(!\[[^\]]*\]\([^)]+\)|\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|\[
 // en http(s) s'afficherait cassée, on la propose donc en lien.
 const EMBEDDED_IMAGE = /^data:image\//i;
 const REMOTE_URL = /^https?:\/\//i;
+// Schémas autorisés pour un lien (pentest 2026-11-20, AWT-07) : seuls http(s),
+// mailto et les pièces jointes PDF en data-URL. Tout le reste — en particulier
+// `javascript:` (XSS au clic, React ne le filtre pas) et `data:text/html` — est
+// rendu en texte brut plutôt qu'en lien cliquable. Liste blanche volontaire :
+// un schéma inconnu ou trafiqué (`java\tscript:`…) ne matche pas → neutralisé.
+const SAFE_LINK_SCHEME = /^(?:https?:|mailto:|data:application\/pdf[;,])/i;
+
+function safeLinkHref(url: string): string | undefined {
+  return SAFE_LINK_SCHEME.test(url.trim()) ? url : undefined;
+}
 
 function renderInline(text: string, keyPrefix: string): ReactNode[] {
   const parts = text.split(INLINE_PATTERN).filter((part) => part.length > 0);
@@ -40,8 +50,10 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
     }
     const linkMatch = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(part);
     if (linkMatch) {
+      const href = safeLinkHref(linkMatch[2]);
+      if (!href) return <span key={key}>{linkMatch[1]}</span>;
       return (
-        <a key={key} href={linkMatch[2]} target="_blank" rel="noreferrer">
+        <a key={key} href={href} target="_blank" rel="noreferrer">
           {linkMatch[1]}
         </a>
       );

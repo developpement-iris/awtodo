@@ -4,6 +4,8 @@ import requests
 from celery import shared_task
 from django.utils import timezone
 
+from apps.common.net import is_safe_external_url
+
 from .models import CommunicationMessage
 from .payload import build_message_context, render_payload_for_channel
 
@@ -37,8 +39,25 @@ def send_communication_message(message_id):
     for delivery in message.deliveries.select_related("channel"):
         channel = delivery.channel
         payload = render_payload_for_channel(channel, base_context)
+        # Garde anti-SSRF (pentest 2026-11-20, AWT-08) : vérifiée au moment de
+        # l'envoi (la résolution DNS peut changer après la configuration du
+        # canal), et `allow_redirects=False` pour qu'une 3xx ne rebondisse pas
+        # vers une adresse interne.
+        safe, reason = is_safe_external_url(channel.teams_webhook_url)
+        if not safe:
+            delivery.status = "echec"
+            delivery.response_detail = f"URL de webhook refusée : {reason}"[:2000]
+            delivery.responded_at = timezone.now()
+            delivery.save(update_fields=["status", "response_detail", "responded_at", "updated_at"])
+            overall_ok = False
+            logger.warning(
+                "Webhook refusé (anti-SSRF) pour le message %s → canal %s : %s", message_id, channel.id, reason
+            )
+            continue
         try:
-            response = requests.post(channel.teams_webhook_url, json=payload, timeout=_REQUEST_TIMEOUT)
+            response = requests.post(
+                channel.teams_webhook_url, json=payload, timeout=_REQUEST_TIMEOUT, allow_redirects=False
+            )
             if 200 <= response.status_code < 300:
                 delivery.status = "envoye"
                 delivery.response_detail = response.text[:2000]

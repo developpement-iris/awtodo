@@ -25,6 +25,17 @@ class AuthenticateUserServiceTests(TestCase):
         with self.assertRaises(AccountValidationError):
             authenticate_user(username="nobody", password="whatever")
 
+    def test_unknown_username_runs_dummy_hash_against_timing_enumeration(self):
+        # Pentest 2026-11-20 (AWT-05) : la branche "utilisateur inconnu" doit
+        # exécuter un hachage factice pour ne pas répondre plus vite qu'un
+        # identifiant connu (oracle d'énumération par le temps).
+        from unittest.mock import patch
+
+        with patch("apps.accounts.services.User.check_password") as dummy:
+            with self.assertRaises(AccountValidationError):
+                authenticate_user(username="nobody", password="whatever")
+            self.assertTrue(dummy.called)
+
     def test_pending_account_rejected(self):
         pending = User.objects.create_user(username="bob-pending", organisation=self.org, account_status="pending")
         pending.set_password("Un-mot-de-passe-valide-1")

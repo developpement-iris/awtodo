@@ -97,6 +97,13 @@ def authenticate_user(*, username, password):
     try:
         user = User.objects.get(username=username)
     except User.DoesNotExist:
+        # Hachage factice sur la branche "utilisateur inconnu" : sans lui, le
+        # chemin DoesNotExist répond instantanément alors qu'un identifiant
+        # connu paie le coût (volontairement lent) de `check_password` —
+        # différence de temps mesurable = oracle d'énumération d'identifiants
+        # (pentest 2026-11-20, AWT-05). `django.contrib.auth.authenticate`
+        # applique la même parade.
+        User().check_password(password)
         raise AccountValidationError("Identifiants invalides.")
     if not user.check_password(password):
         raise AccountValidationError("Identifiants invalides.")
@@ -645,6 +652,14 @@ def create_invitation(*, actor, email, first_name="", last_name="", team=None, p
 
     with transaction.atomic():
         user = User.objects.filter(email__iexact=email.strip()).first()
+        # Ne jamais rattacher une invitation à un compte déjà utilisable
+        # (pentest 2026-11-20, AWT-06) : sinon « accepter » cette invitation
+        # réécrit le mot de passe du compte existant = prise de contrôle.
+        # Pour ajouter un compte actif à un groupe/projet, utiliser les
+        # endpoints de gestion de membres, pas une invitation. Un compte
+        # `pending` reste réinvitable (cas du renvoi d'invitation).
+        if user is not None and user.account_status != "pending":
+            raise AccountValidationError("Un compte existe déjà pour cette adresse email.")
         if user is None:
             user = User.objects.create_user(
                 username=_derive_username(email),
@@ -691,6 +706,17 @@ def accept_invitation(*, token, password=None):
         raise AccountValidationError("Invitation introuvable.")
     if invitation.status != "pending":
         raise AccountValidationError("Cette invitation n'est plus valide.")
+
+    # Garde-fou critique (pentest 2026-11-20, AWT-06) : une invitation ne peut
+    # activer QUE le compte en attente qu'elle a créé. Accepter une invitation
+    # qui pointe sur un compte déjà actif (ou doté d'un mot de passe utilisable)
+    # réécrirait son mot de passe = prise de contrôle / contournement du reset.
+    # Défense en profondeur : même si `create_invitation` ci-dessus le bloque
+    # déjà en amont, et même si une invitation « piégée » existait déjà en base.
+    if invitation.user.account_status == "active" or invitation.user.has_usable_password():
+        raise AccountValidationError(
+            "Ce compte est déjà actif. Utilisez la connexion ou « mot de passe oublié »."
+        )
 
     if not password:
         raise AccountValidationError("Un mot de passe est requis pour activer le compte.")

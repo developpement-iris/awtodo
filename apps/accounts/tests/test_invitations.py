@@ -62,14 +62,29 @@ class CreateInternalInvitationTests(TestCase):
         with self.assertRaises(AccountPermissionError):
             create_invitation(actor=self.plain_member, email="new4@example.com")
 
-    def test_inviting_existing_email_reuses_user(self):
-        existing = User.objects.create_user(
+    def test_inviting_active_existing_email_is_rejected(self):
+        # Pentest 2026-11-20 (AWT-06) : inviter l'email d'un compte déjà actif
+        # ne doit plus créer d'invitation (sinon prise de contrôle via accept).
+        User.objects.create_user(
             username="existing1", organisation=self.org, email="existing1@example.com"
         )
 
-        invitation = create_invitation(actor=self.admin, email="existing1@example.com")
+        with self.assertRaises(AccountValidationError):
+            create_invitation(actor=self.admin, email="existing1@example.com")
 
-        self.assertEqual(invitation.user, existing)
+        self.assertEqual(Invitation.objects.filter(email="existing1@example.com").count(), 0)
+
+    def test_inviting_pending_existing_email_reuses_user(self):
+        # Un compte encore en attente (jamais activé) reste réinvitable : c'est
+        # le cas légitime du renvoi d'invitation.
+        pending = User.objects.create_user(
+            username="pending1", organisation=self.org, email="pending1@example.com",
+            account_status="pending",
+        )
+
+        invitation = create_invitation(actor=self.admin, email="pending1@example.com")
+
+        self.assertEqual(invitation.user, pending)
 
 
 class CreateExternalInvitationTests(TestCase):
@@ -155,6 +170,26 @@ class AcceptInvitationTests(TestCase):
 
         with self.assertRaises(AccountValidationError):
             accept_invitation(token=invitation.token, password="123")
+
+    def test_accept_cannot_takeover_active_account(self):
+        # Pentest 2026-11-20 (AWT-06) : même si une invitation « piégée » pointe
+        # sur un compte déjà actif (état pré-correctif simulé ici en forçant la
+        # création directe), l'accepter ne doit PAS réécrire son mot de passe.
+        victim = User.objects.create_user(
+            username="victim1", organisation=self.org, email="victim1@example.com",
+        )
+        victim.set_password("Mot-de-passe-victime-1")
+        victim.save(update_fields=["password"])
+        trap = Invitation.objects.create(
+            email="victim1@example.com", user=victim, organisation=self.org, invited_by=self.admin,
+        )
+
+        with self.assertRaises(AccountValidationError):
+            accept_invitation(token=trap.token, password="Mot-de-passe-attaquant-1")
+
+        victim.refresh_from_db()
+        self.assertTrue(victim.check_password("Mot-de-passe-victime-1"))
+        self.assertFalse(victim.check_password("Mot-de-passe-attaquant-1"))
 
 
 # Permission par défaut `IsAuthenticated` comme en staging/production (et non
