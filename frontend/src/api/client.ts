@@ -245,8 +245,12 @@ export interface ProjectDetailsUpdatePayload {
 export function saveProjectPhases(
   projectId: string,
   phases: { id?: string; name: string; due_date: string }[],
+  startDate?: string | null,
 ): Promise<Project> {
-  return putJson<Project>(`/projects/${projectId}/phases/`, { phases });
+  return putJson<Project>(
+    `/projects/${projectId}/phases/`,
+    startDate === undefined ? { phases } : { phases, start_date: startDate },
+  );
 }
 
 // Jalons d'un projet (session du 2026-12-01) : liste complète, un jalon

@@ -19,7 +19,7 @@ from apps.common.audit import record_changes
 from apps.common.permissions import check_permission
 from apps.communication.services import get_o365_connection
 from apps.projects.models import Project, ProjectMembership
-from apps.projects.services import accessible_projects, contributor_projects, is_project_member
+from apps.projects.services import accessible_projects, contributor_projects, is_project_member, project_start_date
 
 from . import workload
 from .graph_client import list_graph_busy_slots
@@ -1110,7 +1110,7 @@ def get_workload(*, actor, first_day, last_day, granularity="month", project_ids
                 pid
                 for pid in engaged
                 if workload.project_active_between(
-                    created=timezone.localtime(projects[pid].created_at).date(),
+                    created=project_start_date(projects[pid]),
                     end=_project_end(projects[pid], today),
                     start_day=p_start,
                     end_day=p_end,

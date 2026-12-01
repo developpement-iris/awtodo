@@ -51,9 +51,12 @@ class ProjectPhaseInputSerializer(serializers.Serializer):
 
 
 class ProjectPhasesUpdateSerializer(serializers.Serializer):
-    """Liste complète des phases : les phases absentes sont archivées."""
+    """Liste complète des phases : les phases absentes sont archivées.
+    `start_date` (facultatif) : début de la première phase, `null` pour
+    revenir à la date de création du projet."""
 
     phases = ProjectPhaseInputSerializer(many=True)
+    start_date = serializers.DateField(required=False, allow_null=True)
 
 
 class ProjectMilestoneSerializer(serializers.Serializer):
@@ -107,6 +110,7 @@ class ProjectSerializer(serializers.ModelSerializer):
             "cover_image",
             "cover_updated_at",
             "deadline",
+            "start_date",
             "already_in_production",
             "priority",
             "priority_display",
@@ -124,7 +128,7 @@ class ProjectSerializer(serializers.ModelSerializer):
             "milestones",
             "created_at",
         ]
-        read_only_fields = ["created_at", "cover_updated_at"]
+        read_only_fields = ["created_at", "cover_updated_at", "start_date"]
 
     def get_phases(self, obj) -> list[dict]:
         # Phases personnalisées (session du 2026-11-16), avec leur début calculé.

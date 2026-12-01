@@ -298,7 +298,9 @@ class ProjectViewSet(
         serializer = ProjectPhasesUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         try:
-            save_project_phases(actor=request.user, project=project, phases=serializer.validated_data["phases"])
+            data = serializer.validated_data
+            extra = {"start_date": data["start_date"]} if "start_date" in data else {}
+            save_project_phases(actor=request.user, project=project, phases=data["phases"], **extra)
         except ProjectPermissionError as exc:
             return Response({"detail": str(exc)}, status=403)
         except ProjectValidationError as exc:

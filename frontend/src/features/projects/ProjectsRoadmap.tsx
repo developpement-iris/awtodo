@@ -383,7 +383,7 @@ function GanttView({ projects, groupBy, filtered, printSummary, onOpen }: GanttV
     for (const project of projects) {
       const lastPhase = project.phases[project.phases.length - 1];
       if (!project.deadline && !project.already_in_production && !lastPhase) continue;
-      const start = startOfDay(new Date(project.created_at));
+      const start = project.start_date ? parseIsoDate(project.start_date) : startOfDay(new Date(project.created_at));
       // Sans échéance de projet, la dernière phase en tient lieu.
       const endIso = project.deadline ?? (project.already_in_production ? null : lastPhase?.due_date ?? null);
       const end = endIso ? parseIsoDate(endIso) : null;

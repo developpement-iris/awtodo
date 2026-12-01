@@ -925,12 +925,19 @@ def active_phases(project):
     return list(ProjectPhase.objects.filter(project=project).order_by("due_date", "created_at"))
 
 
+def project_start_date(project):
+    """Début du projet : `start_date` saisi, sinon le jour de sa création."""
+    if project.start_date:
+        return project.start_date
+    return timezone.localtime(project.created_at).date() if project.created_at else None
+
+
 def phase_periods(project, phases=None):
     """`[{id, name, start_date, due_date}]` : chaque phase commence le
-    lendemain de l'échéance de la précédente, la première à la création du
-    projet (ou à sa propre échéance si le projet a été créé après)."""
+    lendemain de l'échéance de la précédente, la première au début du projet
+    (ou à sa propre échéance si ce début est plus tardif)."""
     phases = active_phases(project) if phases is None else phases
-    created = timezone.localtime(project.created_at).date() if project.created_at else None
+    created = project_start_date(project)
     periods = []
     previous_due = None
     for phase in phases:
@@ -955,12 +962,17 @@ def current_phase(project, phases=None, today=None):
     return periods[-1] if today > periods[-1]["due_date"] else periods[0]
 
 
-def save_project_phases(*, actor, project, phases):
-    """Remplace la liste des phases par celle saisie dans Administration
+_UNSET = object()
+
+
+def save_project_phases(*, actor, project, phases, start_date=_UNSET):
+    """Remplace la liste des phases par celle saisie dans Planification
     (chef de projet). `phases` : `[{id?, name, due_date}]`. Une phase connue
     est mise à jour, une nouvelle créée, une absente archivée (jamais
     supprimée). Les phases sont rangées par échéance ; deux phases ne
-    peuvent pas avoir la même échéance."""
+    peuvent pas avoir la même échéance. `start_date` (facultatif) : début de
+    la première phase ; `None` revient à la date de création, absent ne
+    change rien."""
     _ensure_can_edit_details(actor, project)
     if len(phases) > MAX_PROJECT_PHASES:
         raise ProjectValidationError(f"{MAX_PROJECT_PHASES} phases au maximum.")
@@ -980,6 +992,9 @@ def save_project_phases(*, actor, project, phases):
     dates = [item["due_date"] for item in cleaned]
     if len(set(dates)) != len(dates):
         raise ProjectValidationError("Deux phases ne peuvent pas avoir la même échéance.")
+
+    if start_date is not _UNSET and start_date is not None and dates and start_date > min(dates):
+        raise ProjectValidationError("Le début de la première phase doit précéder son échéance.")
 
     existing = {str(phase.id): phase for phase in ProjectPhase.objects.filter(project=project)}
     unknown = [item["id"] for item in cleaned if item["id"] and item["id"] not in existing]
@@ -1001,12 +1016,17 @@ def save_project_phases(*, actor, project, phases):
             phase.status = "archived"
             phase.save(update_fields=["status", "updated_at"])
 
+    if start_date is not _UNSET and start_date != project.start_date:
+        project.start_date = start_date
+        project.save(update_fields=["start_date", "updated_at"])
+
     summary = ", ".join(f"{item['name']} ({item['due_date']:%d/%m/%Y})" for item in sorted(cleaned, key=lambda i: i["due_date"]))
+    start = project_start_date(project)
     record_event(
         project,
         actor=actor,
         verb="phases_updated",
-        description=f"Phases du projet : {summary or 'aucune'}",
+        description=f"Phases du projet (début le {start:%d/%m/%Y}) : {summary or 'aucune'}" if start else f"Phases du projet : {summary or 'aucune'}",
         project=project,
     )
     return active_phases(project)

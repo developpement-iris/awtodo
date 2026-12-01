@@ -84,6 +84,40 @@ class ProjectPhaseServiceTests(APITestCase):
         entry = AuditLogEntry.objects.get(project=self.project, verb="phases_updated")
         self.assertIn("Cadrage (15/11/2026)", entry.new_value)
 
+    def test_start_date_sets_first_phase_start(self):
+        self.save([{"name": "Cadrage", "due_date": D(2026, 11, 15)}])
+        services.save_project_phases(
+            actor=self.manager,
+            project=self.project,
+            phases=[{"name": "Cadrage", "due_date": D(2026, 11, 15)}],
+            start_date=D(2026, 9, 1),
+        )
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.start_date, D(2026, 9, 1))
+        self.assertEqual(services.phase_periods(self.project)[0]["start_date"], D(2026, 9, 1))
+
+    def test_start_date_omitted_is_kept_and_none_resets(self):
+        self.project.start_date = D(2026, 9, 1)
+        self.project.save()
+        self.save([{"name": "Cadrage", "due_date": D(2026, 11, 15)}])
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.start_date, D(2026, 9, 1))
+        services.save_project_phases(
+            actor=self.manager, project=self.project, phases=[{"name": "Cadrage", "due_date": D(2026, 11, 15)}], start_date=None
+        )
+        self.project.refresh_from_db()
+        self.assertIsNone(self.project.start_date)
+        self.assertEqual(services.phase_periods(self.project)[0]["start_date"], D(2026, 10, 1))
+
+    def test_start_date_after_first_due_date_is_refused(self):
+        with self.assertRaises(services.ProjectValidationError):
+            services.save_project_phases(
+                actor=self.manager,
+                project=self.project,
+                phases=[{"name": "Cadrage", "due_date": D(2026, 11, 15)}],
+                start_date=D(2026, 12, 1),
+            )
+
 
 class ProjectPhaseApiTests(APITestCase):
     def setUp(self):
@@ -116,3 +150,14 @@ class ProjectPhaseApiTests(APITestCase):
         self.client.force_authenticate(self.manager)
         response = self.client.put(self.url, {"phases": [{"name": "A"}]}, format="json")
         self.assertEqual(response.status_code, 400)
+
+    def test_start_date_through_api(self):
+        self.client.force_authenticate(self.manager)
+        response = self.client.put(
+            self.url,
+            {"phases": [{"name": "Cadrage", "due_date": "2027-03-31"}], "start_date": "2026-06-01"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["start_date"], "2026-06-01")
+        self.assertEqual(response.data["phases"][0]["start_date"], "2026-06-01")

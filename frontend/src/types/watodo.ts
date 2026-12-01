@@ -406,6 +406,8 @@ export interface Project {
   // Version de l'image importée (`cover_image === "upload"`), clé de cache.
   cover_updated_at: string | null;
   deadline: string | null;
+  // Début réel du projet et de sa première phase (session du 2026-12-01), `null` = date de création.
+  start_date: string | null;
   already_in_production: boolean;
   priority: "basse" | "moyenne" | "haute" | "critique" | null;
   priority_display: string | null;

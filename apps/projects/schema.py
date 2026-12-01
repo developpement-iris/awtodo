@@ -48,7 +48,8 @@ project_schema = extend_schema_view(
     phases=extend_schema(
         description=(
             "Phases personnalisées : liste complète `[{id?, name, due_date}]`, chef de projet. "
-            "Une phase commence le lendemain de la précédente ; une phase absente est archivée."
+            "Une phase commence le lendemain de la précédente ; une phase absente est archivée. "
+            "`start_date` (facultatif) fixe le début du projet et de la première phase ; `null` revient à la date de création."
         ),
         request=ProjectPhasesUpdateSerializer,
         responses=ProjectSerializer,

@@ -53,6 +53,9 @@ class Project(UUIDModel, TimeStampedModel, StatusLifecycleModel):
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="actif")
     phase = models.CharField(max_length=20, choices=PHASE_CHOICES, null=True, blank=True)
     deadline = models.DateField(null=True, blank=True)
+    # Début réel du projet (session du 2026-12-01) : début de la première
+    # phase et de la barre sur la feuille de route. Vide = date de création.
+    start_date = models.DateField(null=True, blank=True)
     # "Déjà en production" : le projet suit quelque chose de déjà en ligne
     # (maintenance / évolutions), il n'a pas de date de livraison cible.
     # Incompatible avec `deadline` (validé dans `create_project` et
@@ -193,8 +196,8 @@ class ProjectPhase(UUIDModel, TimeStampedModel, StatusLifecycleModel):
     chef de projet dans l'onglet Administration et dessinée sur le Gantt.
 
     Seule l'échéance est saisie : une phase commence le lendemain de l'échéance
-    de la précédente, la première à la création du projet (calculé, jamais
-    stocké). Les phases se suivent donc sans se chevaucher, dans l'ordre de
+    de la précédente, la première au début du projet (`Project.start_date`, ou
+    sa création à défaut ; calculé, jamais stocké). Les phases se suivent donc sans se chevaucher, dans l'ordre de
     leurs échéances. La « phase actuelle » d'un projet est celle dont la
     période contient aujourd'hui ; `Project.phase` (4 valeurs fixes) ne sert
     plus qu'aux projets sans phase. Retirer une phase l'archive."""
