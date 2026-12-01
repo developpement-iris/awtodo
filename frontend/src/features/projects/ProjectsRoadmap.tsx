@@ -401,6 +401,18 @@ function GanttView({ projects, prefs, filtered, printSummary, onOpen }: GanttVie
         </button>
       </div>
 
+      {items.length > 0 && zoom !== "all" && (
+        <GanttScrubber
+          rangeStart={range.start}
+          rangeEnd={range.end}
+          periodStart={periodStart}
+          periodEnd={periodEnd}
+          today={today}
+          step={ZOOMS[zoom].minor}
+          onMove={setPageStart}
+        />
+      )}
+
       {printing &&
         createPortal(
           <RoadmapPrintView
@@ -516,18 +528,6 @@ function GanttView({ projects, prefs, filtered, printSummary, onOpen }: GanttVie
             ))}
           </div>
         </div>
-      )}
-
-      {items.length > 0 && zoom !== "all" && (
-        <GanttScrubber
-          rangeStart={range.start}
-          rangeEnd={range.end}
-          periodStart={periodStart}
-          periodEnd={periodEnd}
-          today={today}
-          step={ZOOMS[zoom].minor}
-          onMove={setPageStart}
-        />
       )}
 
       {unplaced > 0 && (

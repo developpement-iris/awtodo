@@ -28,7 +28,7 @@ function quarterLabel(date: Date): string {
 }
 
 /**
- * Barre glissante sous la feuille de route (session du 2026-12-01) : toute
+ * Barre glissante au-dessus du diagramme (session du 2026-12-01) : toute
  * l'étendue des projets en miniature, la période affichée en fenêtre qu'on
  * fait glisser (souris, doigt ou flèches du clavier). Un clic à côté de la
  * fenêtre la centre sur ce point.

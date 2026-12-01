@@ -1,7 +1,7 @@
-/* Barre glissante sous la feuille de route (session du 2026-12-01). */
+/* Barre glissante au-dessus du diagramme de la feuille de route (session du 2026-12-01). */
 
 .gantt-scrubber {
-  margin-top: var(--space-2);
+  margin: 0;
 }
 
 .gantt-scrubber__track {
