@@ -19,7 +19,6 @@ import {
   listCalendarShares,
   updateBlock,
   updateEvent,
-  updateProjectPlanningEntry,
 } from "../../api/client";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "../../components/Accordion";
 import { Checkbox } from "../../components/Checkbox";
@@ -61,7 +60,6 @@ import {
   OUTLOOK_CALENDAR_ID,
   outlookToItem,
   PLANNING_PALETTE,
-  projectEntryToItem,
   type CalendarItem,
 } from "./types";
 import { WeekGrid } from "./WeekGrid";
@@ -255,7 +253,6 @@ export function PlanningPage({ onNavigate }: PlanningPageProps) {
     return [
       ...bundle.events.map((occ) => eventToItem(occ, { color: myColor })),
       ...bundle.blocks.map((block) => blockToItem(block, { color: myColor })),
-      ...bundle.project_entries.map((occ) => projectEntryToItem(occ)),
       ...(bundle.outlook?.items ?? []).map(outlookToItem),
       ...bundle.shared.flatMap((group) => {
         const color = colorByCalendar.get(group.owner.id);
@@ -396,9 +393,6 @@ export function PlanningPage({ onNavigate }: PlanningPageProps) {
       await updateEvent(item.id, { start, end });
     } else if (item.kind === "block") {
       await updateBlock(item.id, { start, end });
-    } else if (item.kind === "project_entry") {
-      const occ = item.raw as { project_id: string };
-      await updateProjectPlanningEntry(occ.project_id, item.id, { start, end });
     }
   }
 

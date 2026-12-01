@@ -59,7 +59,7 @@ const LIFECYCLE_OPTIONS = [
 const SORT_OPTIONS = [
   { value: "recent", label: "Derniers ajoutés" },
   { value: "name", label: "Nom du projet" },
-  { value: "phase", label: "Phase" },
+  { value: "phase", label: "État" },
   { value: "priority", label: "Priorité" },
   { value: "progress", label: "Avancement" },
   { value: "deadline", label: "Échéance proche" },
@@ -81,7 +81,7 @@ const DEFAULT_DIRECTION: Record<SortKey, SortDirection> = {
 
 const LIST_COLUMNS: { key: SortKey; label: string }[] = [
   { key: "name", label: "Projet" },
-  { key: "phase", label: "Phase" },
+  { key: "phase", label: "État" },
   { key: "priority", label: "Priorité" },
   { key: "progress", label: "Avancement" },
   { key: "deadline", label: "Échéance" },
@@ -354,7 +354,7 @@ export function ProjectsGrid({ onSelectProject, createTrigger = 0 }: ProjectsGri
         </button>
       </div>
 
-      <section className="projects-stats" aria-label="Synthèse par phase">
+      <section className="projects-stats" aria-label="Synthèse par état">
         <button
           type="button"
           className={`projects-stat${phaseFilter === "" ? " projects-stat--active" : ""}`}

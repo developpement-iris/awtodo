@@ -280,6 +280,40 @@
     font-weight: 700;
   }
 
+  /* Jalon : losange au jour du jalon, nom à droite. */
+  .roadmap-print__milestone {
+    position: absolute;
+    top: 50%;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: 0.6mm;
+    transform: translate(calc(var(--roadmap-row) * -0.22), -50%);
+    white-space: nowrap;
+  }
+
+  .roadmap-print__milestone i {
+    flex-shrink: 0;
+    width: calc(var(--roadmap-row) * 0.44);
+    height: calc(var(--roadmap-row) * 0.44);
+    border: 0.25mm solid #fff;
+    background: var(--color-accent);
+    transform: rotate(45deg);
+  }
+
+  .roadmap-print__milestone em {
+    max-width: 30mm;
+    overflow: hidden;
+    padding: 0 0.5mm;
+    border-radius: 0.5mm;
+    background: rgba(255, 255, 255, 0.85);
+    color: var(--color-accent);
+    font-size: calc(var(--roadmap-row) * 0.3);
+    font-style: normal;
+    font-weight: 700;
+    text-overflow: ellipsis;
+  }
+
   .roadmap-print__legend {
     display: flex;
     flex-wrap: wrap;
@@ -318,6 +352,14 @@
     border-width: 0.45mm;
     border-color: #1d1b1a;
     border-radius: 0.6mm;
+  }
+
+  .roadmap-print__swatch--milestone {
+    width: 2.4mm;
+    height: 2.4mm;
+    border: none;
+    background: var(--color-accent);
+    transform: rotate(45deg);
   }
 
   .roadmap-print__swatch--late {

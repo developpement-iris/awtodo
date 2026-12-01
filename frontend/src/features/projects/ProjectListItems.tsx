@@ -8,7 +8,7 @@ import { initials } from "../../lib/initials";
 import type { Project } from "../../types/watodo";
 import { ProjectCover } from "./ProjectCover";
 import { deadlineLabel, memberName, projectProgress, teamLabel } from "./projectDisplay";
-import { ProjectPhaseBadge } from "./ProjectPhaseBadge";
+import { ProjectStateBadge } from "./ProjectStateBadge";
 
 export interface ProjectItemProps {
   project: Project;
@@ -22,7 +22,7 @@ export interface ProjectItemProps {
 export function ProjectBadges({ project }: { project: Project }) {
   return (
     <>
-      <ProjectPhaseBadge project={project} />
+      <ProjectStateBadge project={project} />
       {project.status !== "actif" && (
         <StatusBadge
           label={project.status_display}
@@ -158,9 +158,9 @@ export function ProjectRow(props: ProjectItemProps) {
           </span>
         </span>
       </button>
-      <div className="project-row__cell" data-label="Phase">
-        {project.current_phase || project.phase ? (
-          <ProjectPhaseBadge project={project} />
+      <div className="project-row__cell" data-label="État">
+        {project.phase ? (
+          <ProjectStateBadge project={project} />
         ) : (
           <span className="project-row__empty">—</span>
         )}

@@ -17,8 +17,6 @@ import type {
   DashboardWidgetCreatePayload,
   DashboardWidgetDTO,
   O365Connection,
-  ProjectPlanningBundle,
-  ProjectPlanningOccurrence,
   ScheduledBlock,
   DocEntry,
   DocEntryKind,
@@ -249,6 +247,15 @@ export function saveProjectPhases(
   phases: { id?: string; name: string; due_date: string }[],
 ): Promise<Project> {
   return putJson<Project>(`/projects/${projectId}/phases/`, { phases });
+}
+
+// Jalons d'un projet (session du 2026-12-01) : liste complète, un jalon
+// absent est archivé. `id` absent = nouveau jalon.
+export function saveProjectMilestones(
+  projectId: string,
+  milestones: { id?: string; name: string; date: string }[],
+): Promise<Project> {
+  return putJson<Project>(`/projects/${projectId}/milestones/`, { milestones });
 }
 
 // Domaines et services déjà utilisés dans l'organisation (saisie assistée).
@@ -1118,7 +1125,6 @@ export interface CalendarQuery {
   from: string;
   to: string;
   owners?: string[];
-  projects?: string[];
   /** Ajoute la superposition des rendez-vous Outlook (lecture seule). */
   outlook?: boolean;
 }
@@ -1127,7 +1133,6 @@ export function getCalendar(query: CalendarQuery): Promise<CalendarBundle> {
   const params = new URLSearchParams({ from: query.from, to: query.to });
   if (query.outlook) params.set("outlook", "1");
   if (query.owners?.length) params.set("owners", query.owners.join(","));
-  if (query.projects?.length) params.set("projects", query.projects.join(","));
   return getJson<CalendarBundle>(`/planning/calendar/?${params.toString()}`);
 }
 
@@ -1222,50 +1227,6 @@ export function updateBlock(blockId: string, payload: BlockPayload): Promise<Sch
 
 export function cancelBlock(blockId: string): Promise<void> {
   return postJson<void>(`/planning/blocks/${blockId}/cancel/`, {});
-}
-
-export interface ProjectEntryPayload {
-  title?: string;
-  description?: string;
-  kind?: string;
-  start?: string;
-  end?: string;
-  all_day?: boolean;
-  // Plusieurs assignés possibles (session du 2026-10-05) — remplace
-  // l'ancien `assignee` unique.
-  assignees?: string[];
-  recurrence_rule?: string;
-  [key: string]: unknown;
-}
-
-export function getProjectPlanningEntries(
-  projectId: string,
-  range: { from: string; to: string },
-): Promise<ProjectPlanningBundle> {
-  const params = new URLSearchParams({ from: range.from, to: range.to });
-  return getJson<ProjectPlanningBundle>(`/planning/projects/${projectId}/entries/?${params.toString()}`);
-}
-
-export function createProjectPlanningEntry(
-  projectId: string,
-  payload: ProjectEntryPayload,
-): Promise<ProjectPlanningOccurrence> {
-  return postJson<ProjectPlanningOccurrence>(`/planning/projects/${projectId}/entries/`, payload);
-}
-
-export function updateProjectPlanningEntry(
-  projectId: string,
-  entryId: string,
-  payload: ProjectEntryPayload,
-): Promise<ProjectPlanningOccurrence> {
-  return patchJson<ProjectPlanningOccurrence>(
-    `/planning/projects/${projectId}/entries/${entryId}/`,
-    payload,
-  );
-}
-
-export function cancelProjectPlanningEntry(projectId: string, entryId: string): Promise<void> {
-  return postJson<void>(`/planning/projects/${projectId}/entries/${entryId}/cancel/`, {});
 }
 
 export function listCalendarShares(): Promise<CalendarShareList> {

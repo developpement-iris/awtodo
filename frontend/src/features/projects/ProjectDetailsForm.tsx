@@ -11,7 +11,6 @@ import { Checkbox } from "../../components/Checkbox";
 import { Combobox } from "../../components/Combobox";
 import { DatePickerField } from "../../components/DatePickerField";
 import { useToast } from "../../context/ToastContext";
-import { PROJECT_PHASE_OPTIONS } from "../../lib/badges";
 import type { Project } from "../../types/watodo";
 import { CoverPicker } from "./CoverPicker";
 import "./ProjectDetailsForm.css";
@@ -26,7 +25,6 @@ const PRIORITY_OPTIONS = [
 interface FormValues {
   name: string;
   description: string;
-  phase: string;
   cover_image: string;
   priority: string;
   deadline: string;
@@ -39,7 +37,6 @@ function valuesFrom(project: Project): FormValues {
   return {
     name: project.name,
     description: project.description,
-    phase: project.phase ?? "",
     cover_image: project.cover_image,
     priority: project.priority ?? "",
     deadline: project.deadline ?? "",
@@ -55,7 +52,6 @@ function diffPayload(initial: FormValues, current: FormValues): ProjectDetailsUp
   const payload: ProjectDetailsUpdatePayload = {};
   if (current.name !== initial.name) payload.name = current.name.trim();
   if (current.description !== initial.description) payload.description = current.description;
-  if (current.phase !== initial.phase) payload.phase = (current.phase || null) as Project["phase"];
   if (current.cover_image !== initial.cover_image) payload.cover_image = current.cover_image;
   if (current.priority !== initial.priority) payload.priority = (current.priority || null) as Project["priority"];
   if (current.deadline !== initial.deadline) payload.deadline = current.deadline || null;
@@ -182,23 +178,6 @@ export function ProjectDetailsForm({ project, onUpdated }: ProjectDetailsFormPro
             suggestions={categories.services}
           />
         </div>
-
-        <label className="project-details-form__field">
-          <span>Phase</span>
-          {project.phases.length > 0 ? (
-            // Phases personnalisées : la phase en cours se déduit de leurs échéances.
-            <span className="project-details-form__derived">
-              {project.current_phase?.name ?? "—"} <small>(d'après les phases ci-dessous)</small>
-            </span>
-          ) : (
-            <Combobox
-              options={[{ value: "", label: "Non définie" }, ...PROJECT_PHASE_OPTIONS]}
-              value={values.phase}
-              onChange={(value) => update("phase", value)}
-              placeholder="Non définie"
-            />
-          )}
-        </label>
 
         <label className="project-details-form__field">
           <span>Priorité</span>

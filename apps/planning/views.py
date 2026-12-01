@@ -11,21 +11,18 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.models import User
-from apps.projects.services import contributor_projects
 
 from . import services
 from .models import (
     CalendarEvent,
     CalendarShare,
     EventParticipant,
-    ProjectPlanningEntry,
     ScheduledBlock,
 )
 from .schema import (
     block_schema,
     calendar_schema,
     event_schema,
-    project_planning_schema,
     share_schema,
     working_hours_schema,
     workload_schema,
@@ -38,8 +35,6 @@ from .serializers import (
     EventOccurrenceUpdateSerializer,
     EventUpdateSerializer,
     ParticipantAddSerializer,
-    ProjectEntryCreateSerializer,
-    ProjectEntryUpdateSerializer,
     RespondSerializer,
     SharePermissionsUpdateSerializer,
     ShareCreateSerializer,
@@ -98,7 +93,6 @@ class CalendarView(_PlanningExceptionMixin, APIView):
             window_start=start,
             window_end=end,
             owner_ids=_id_list(request, "owners"),
-            project_ids=_id_list(request, "projects"),
             include_outlook=request.query_params.get("outlook") in ("1", "true"),
         )
         return Response(data)
@@ -344,63 +338,3 @@ class WorkingHoursView(_PlanningExceptionMixin, APIView):
             raise services.PlanningValidationError("« week » est obligatoire pour retirer une exception.")
         data = services.clear_working_hours_override(actor=request.user, target_user=target_user, week_start=week_start)
         return Response(data)
-
-
-@project_planning_schema
-@extend_schema(responses=OpenApiTypes.OBJECT)
-class ProjectPlanningViewSet(_PlanningExceptionMixin, viewsets.GenericViewSet):
-    lookup_field = "project_id"
-    queryset = ProjectPlanningEntry.objects.none()
-    serializer_class = ProjectEntryCreateSerializer
-
-    def _project(self, request, project_id):
-        return get_object_or_404(contributor_projects(request.user), id=project_id)
-
-    def _entry(self, project, entry_id):
-        return get_object_or_404(ProjectPlanningEntry.all_objects, id=entry_id, project=project)
-
-    @action(detail=True, methods=["get", "post"], url_path="entries")
-    def entries(self, request, project_id=None):
-        project = self._project(request, project_id)
-        if request.method == "GET":
-            start, end = _window_from_query(request)
-            return Response(
-                services.list_project_entries(
-                    actor=request.user, project=project, window_start=start, window_end=end
-                )
-            )
-        serializer = ProjectEntryCreateSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        entry = services.create_project_entry(
-            actor=request.user, project=project, **serializer.validated_data
-        )
-        return Response(
-            services._project_entry_occurrence_dict(
-                {"source": entry, "occurrence_start": entry.start, "start": entry.start, "end": entry.end},
-                actor=request.user,
-            ),
-            status=201,
-        )
-
-    @action(detail=True, methods=["patch"], url_path=r"entries/(?P<entry_id>[^/.]+)")
-    def entry_detail(self, request, project_id=None, entry_id=None):
-        project = self._project(request, project_id)
-        entry = self._entry(project, entry_id)
-        serializer = ProjectEntryUpdateSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        entry = services.update_project_entry(
-            actor=request.user, entry=entry, **serializer.validated_data
-        )
-        return Response(
-            services._project_entry_occurrence_dict(
-                {"source": entry, "occurrence_start": entry.start, "start": entry.start, "end": entry.end},
-                actor=request.user,
-            )
-        )
-
-    @action(detail=True, methods=["post"], url_path=r"entries/(?P<entry_id>[^/.]+)/cancel")
-    def entry_cancel(self, request, project_id=None, entry_id=None):
-        project = self._project(request, project_id)
-        entry = self._entry(project, entry_id)
-        services.cancel_project_entry(actor=request.user, entry=entry)
-        return Response(status=204)

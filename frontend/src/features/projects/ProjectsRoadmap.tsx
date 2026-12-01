@@ -26,7 +26,7 @@ import { ProjectCover } from "./ProjectCover";
 import { ProjectsWorkload } from "./ProjectsWorkload";
 import { coverTone, memberName, phaseTones, parseIsoDate, projectProgress, teamLabel } from "./projectDisplay";
 import "./ProjectCover.css";
-import { projectPhaseLabel } from "./projectDisplay";
+import { projectStateLabel } from "./projectDisplay";
 import { RoadmapPrintView } from "./RoadmapPrintView";
 
 const ZOOM_STORAGE_KEY = "awtodo:projects-gantt-zoom";
@@ -43,7 +43,7 @@ const GROUP_OPTIONS: { value: GroupBy; label: string }[] = [
   { value: "domain", label: "Par domaine" },
   { value: "service", label: "Par service" },
   { value: "team", label: "Par groupe" },
-  { value: "phase", label: "Par phase" },
+  { value: "phase", label: "Par état" },
 ];
 
 const PRIORITY_LABELS: Record<string, string> = {
@@ -106,13 +106,13 @@ function matches(project: Project, filters: Filters): boolean {
   return true;
 }
 
-/** Clé de la phase actuelle d'un projet (personnalisée ou fixe), `NONE` sans phase. */
+/** Clé de l'état d'un projet, `NONE` sans état. */
 function phaseKey(project: Project): string {
-  const label = projectPhaseLabel(project);
+  const label = projectStateLabel(project);
   return label ? categoryKey(label) : NONE;
 }
 
-/** Rang d'affichage d'une phase : les 4 phases fixes dans l'ordre d'avancement, puis les autres. */
+/** Rang d'affichage d'un état, dans l'ordre d'avancement. */
 function phaseRank(label: string): number {
   const index = PROJECT_PHASE_OPTIONS.findIndex((option) => categoryKey(option.label) === categoryKey(label));
   return index === -1 ? PROJECT_PHASE_OPTIONS.length : index;
@@ -145,7 +145,7 @@ function groupItems(items: GanttItem[], groupBy: GroupBy): GanttGroup[] {
     } else if (groupBy === "team") {
       push(project.team ?? NONE, project.team_name ?? "Projets individuels", item);
     } else {
-      push(phaseKey(project), projectPhaseLabel(project) ?? "Phase non définie", item);
+      push(phaseKey(project), projectStateLabel(project) ?? "État non défini", item);
     }
   }
   return [...groups.values()].sort((a, b) => {
@@ -194,10 +194,10 @@ export function ProjectsRoadmap({ projects, onOpen }: ProjectsRoadmapProps) {
     return {
       domains: distinctOptions(active.map((project) => project.domain)),
       phases: [
-        ...distinctOptions(active.map((project) => projectPhaseLabel(project) ?? "")).sort(
+        ...distinctOptions(active.map((project) => projectStateLabel(project) ?? "")).sort(
           (a, b) => phaseRank(a.label) - phaseRank(b.label) || a.label.localeCompare(b.label, "fr"),
         ),
-        ...(active.some((project) => !projectPhaseLabel(project)) ? [{ value: NONE, label: "Non définie" }] : []),
+        ...(active.some((project) => !projectStateLabel(project)) ? [{ value: NONE, label: "Non défini" }] : []),
       ],
       services: distinctOptions(active.flatMap((project) => project.services)),
       teams: teamOptions,
@@ -215,7 +215,7 @@ export function ProjectsRoadmap({ projects, onOpen }: ProjectsRoadmapProps) {
     if (filters.domain) parts.push(`Domaine : ${label(options.domains, filters.domain)}`);
     if (filters.service) parts.push(`Service : ${label(options.services, filters.service)}`);
     if (filters.team) parts.push(`Groupe : ${label(options.teams, filters.team)}`);
-    if (filters.phase) parts.push(`Phase : ${label(options.phases, filters.phase)}`);
+    if (filters.phase) parts.push(`État : ${label(options.phases, filters.phase)}`);
     if (filters.priority) parts.push(`Priorité : ${label(PRIORITY_OPTIONS, filters.priority)}`);
     if (filters.person) parts.push(`Personne : ${label(options.people, filters.person)}`);
     return parts.join(" · ");
@@ -286,7 +286,7 @@ export function ProjectsRoadmap({ projects, onOpen }: ProjectsRoadmapProps) {
           onChange={(value) => setFilter("team", value)}
         />
         <RoadmapFilter
-          label="Phase"
+          label="État"
           all="Toutes les phases"
           options={options.phases}
           value={filters.phase}
@@ -640,7 +640,7 @@ function GanttRow({ item, place, percent, periodEnd, onOpen }: GanttRowProps) {
           <strong>{project.name}</strong>
           <small>
             {teamLabel(project)}
-            {projectPhaseLabel(project) && ` · ${projectPhaseLabel(project)}`}
+            {projectStateLabel(project) && ` · ${projectStateLabel(project)}`}
             {detailed && ` · ${progress} %`}
           </small>
         </span>
@@ -704,6 +704,23 @@ function GanttRow({ item, place, percent, periodEnd, onOpen }: GanttRowProps) {
             >
               {position.width >= 6 && <span>{phase.name}</span>}
             </button>
+          );
+        })}
+        {project.milestones.map((milestone) => {
+          const day = parseIsoDate(milestone.date);
+          const position = place(startOfDay(day), new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1));
+          if (!position) return null;
+          const label = `${milestone.name} · ${START_FORMAT.format(day)}`;
+          return (
+            <button
+              key={milestone.id}
+              type="button"
+              className="gantt__milestone"
+              style={{ left: `${position.left + position.width / 2}%` }}
+              onClick={() => onOpen(project)}
+              title={`Jalon : ${label}`}
+              aria-label={`${project.name}, jalon ${label}`}
+            />
           );
         })}
       </div>

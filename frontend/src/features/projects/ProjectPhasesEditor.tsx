@@ -23,15 +23,16 @@ function rowsFrom(project: Project): Row[] {
 interface ProjectPhasesEditorProps {
   project: Project;
   onUpdated: (project: Project) => void;
+  readOnly?: boolean;
 }
 
 /**
  * Phases personnalisées du projet (session du 2026-11-16), saisies par le chef
- * de projet : un nom et une échéance par phase. Une phase commence le lendemain
+ * de projet (onglet Planification depuis le 2026-12-01) : un nom et une échéance par phase. Une phase commence le lendemain
  * de la précédente (la première à la création du projet) ; elles sont dessinées
  * sur la feuille de route et donnent la « phase en cours » du projet.
  */
-export function ProjectPhasesEditor({ project, onUpdated }: ProjectPhasesEditorProps) {
+export function ProjectPhasesEditor({ project, onUpdated, readOnly = false }: ProjectPhasesEditorProps) {
   const { showToast } = useToast();
   const [rows, setRows] = useState<Row[]>(() => rowsFrom(project));
   const [saving, setSaving] = useState(false);
@@ -81,6 +82,36 @@ export function ProjectPhasesEditor({ project, onUpdated }: ProjectPhasesEditorP
     } finally {
       setSaving(false);
     }
+  }
+
+  if (readOnly) {
+    return (
+      <section className="project-phases">
+        <div className="project-phases__head">
+          <h3>Phases du projet</h3>
+          {project.current_phase && (
+            <span className="project-phases__current">
+              En cours : <strong>{project.current_phase.name}</strong>
+            </span>
+          )}
+        </div>
+        {project.phases.length === 0 ? (
+          <p className="project-phases__empty">Aucune phase.</p>
+        ) : (
+          <ol className="project-phases__list">
+            {project.phases.map((phase, index) => (
+              <li key={phase.id} className="project-phases__readonly">
+                <span className="project-phases__index">{index + 1}</span>
+                <strong>{phase.name}</strong>
+                <span>
+                  du {formatProjectDate(phase.start_date, true)} au {formatProjectDate(phase.due_date, true)}
+                </span>
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
+    );
   }
 
   return (

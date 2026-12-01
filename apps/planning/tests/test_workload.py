@@ -78,30 +78,15 @@ class WorkloadServiceTests(TestCase):
     def row(self, result, user):
         return next(r for r in result["people"] if r["user"]["id"] == str(user.id))
 
-    def test_four_tuesday_afternoons_in_january(self):
+    def test_project_planning_entries_are_no_longer_counted(self):
+        # Planning projet retiré le 2026-12-01 : seules les créneaux sur
+        # tâches/incidents comptent.
         entry = ProjectPlanningEntry.objects.create(
             project=self.project,
             title="Atelier",
             kind="reunion",
             start=local(2027, 1, 5, 14),
             end=local(2027, 1, 5, 17),
-            recurrence_rule="FREQ=WEEKLY;BYDAY=TU;COUNT=4",
-        )
-        entry.assignees.add(self.alice)
-
-        cell = self.row(self.january(self.manager), self.alice)["periods"]["2027-01"]
-        self.assertEqual(cell["half_days"], 4)
-        self.assertEqual(cell["projects"][0]["afternoons"], 4)
-        self.assertEqual(cell["projects"][0]["mornings"], 0)
-
-    def test_all_day_entries_are_not_counted(self):
-        entry = ProjectPlanningEntry.objects.create(
-            project=self.project,
-            title="Phase développement",
-            kind="phase",
-            all_day=True,
-            start=local(2027, 1, 1),
-            end=local(2027, 1, 31),
         )
         entry.assignees.add(self.alice)
 
@@ -126,16 +111,6 @@ class WorkloadServiceTests(TestCase):
         result = self.january(self.manager)
         self.assertEqual(self.row(result, self.alice)["periods"]["2027-01"]["projects_count"], 1)
         self.assertFalse(any(r["user"]["id"] == str(self.reader.id) for r in result["people"]))
-
-    def test_reader_assigned_to_an_entry_is_not_counted(self):
-        entry = ProjectPlanningEntry.objects.create(
-            project=self.project, title="Revue", start=local(2027, 1, 5, 14), end=local(2027, 1, 5, 16)
-        )
-        entry.assignees.add(self.reader)
-
-        cell = self.row(self.january(self.reader), self.reader)["periods"]["2027-01"]
-        self.assertEqual(cell["half_days"], 0)
-        self.assertEqual(cell["projects_count"], 0)
 
     def test_project_not_started_does_not_count(self):
         result = get_workload(actor=self.manager, first_day=date(2026, 9, 1), last_day=date(2026, 9, 30))

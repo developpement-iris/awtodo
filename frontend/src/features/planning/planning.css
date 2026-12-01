@@ -479,12 +479,6 @@
   color: var(--task-status-assigned-text);
 }
 
-.week-grid__item--project_entry {
-  background: var(--tone-neutral-bg);
-  border-color: var(--tone-neutral-text);
-  color: var(--tone-neutral-text);
-}
-
 .week-grid__item--outlook {
   border-color: var(--tone-neutral-text);
   color: var(--color-text-muted);
@@ -718,7 +712,6 @@
 
 .month-grid__chip--event { border-color: var(--color-accent); }
 .month-grid__chip--block { border-color: var(--task-status-assigned-text); }
-.month-grid__chip--project_entry { border-color: var(--tone-neutral-text); }
 .month-grid__chip--shared { border-style: dashed; }
 .month-grid__chip--outlook { border-color: var(--tone-neutral-text); color: var(--color-text-muted); }
 

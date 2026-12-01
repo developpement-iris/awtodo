@@ -5,7 +5,7 @@ from apps.accounts.serializers import UserSerializer
 from apps.common.choices import PRIORITY_CHOICES
 
 from .models import Project, ProjectMembership, ProjectVersion
-from .services import current_phase, get_project_permissions, phase_periods
+from .services import active_milestones, current_phase, get_project_permissions, phase_periods
 
 # Statuts de tâche comptant comme "travail réel" pour l'indicateur de
 # progression (X/Y tâches terminées) — tout sauf `rejetee`, qui n'a jamais
@@ -56,6 +56,24 @@ class ProjectPhasesUpdateSerializer(serializers.Serializer):
     phases = ProjectPhaseInputSerializer(many=True)
 
 
+class ProjectMilestoneSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    date = serializers.DateField()
+
+
+class ProjectMilestoneInputSerializer(serializers.Serializer):
+    id = serializers.UUIDField(required=False, allow_null=True)
+    name = serializers.CharField(max_length=80, allow_blank=True)
+    date = serializers.DateField()
+
+
+class ProjectMilestonesUpdateSerializer(serializers.Serializer):
+    """Liste complète des jalons : les jalons absents sont archivés."""
+
+    milestones = ProjectMilestoneInputSerializer(many=True)
+
+
 class ProjectSerializer(serializers.ModelSerializer):
     project_type_display = serializers.CharField(source="get_project_type_display", read_only=True)
     status_display = serializers.CharField(source="get_status_display", read_only=True)
@@ -70,6 +88,7 @@ class ProjectSerializer(serializers.ModelSerializer):
     current_version_id = serializers.SerializerMethodField()
     phases = serializers.SerializerMethodField()
     current_phase = serializers.SerializerMethodField()
+    milestones = serializers.SerializerMethodField()
 
     class Meta:
         model = Project
@@ -102,6 +121,7 @@ class ProjectSerializer(serializers.ModelSerializer):
             "current_version_id",
             "phases",
             "current_phase",
+            "milestones",
             "created_at",
         ]
         read_only_fields = ["created_at", "cover_updated_at"]
@@ -109,6 +129,9 @@ class ProjectSerializer(serializers.ModelSerializer):
     def get_phases(self, obj) -> list[dict]:
         # Phases personnalisées (session du 2026-11-16), avec leur début calculé.
         return ProjectPhasePeriodSerializer(phase_periods(obj), many=True).data
+
+    def get_milestones(self, obj) -> list[dict]:
+        return ProjectMilestoneSerializer(active_milestones(obj), many=True).data
 
     def get_current_phase(self, obj) -> dict | None:
         period = current_phase(obj)

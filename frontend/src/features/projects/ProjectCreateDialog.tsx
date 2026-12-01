@@ -157,7 +157,7 @@ export function ProjectCreateDialog({
           </label>
 
           <label className="project-create-dialog__field">
-            <span>Phase</span>
+            <span>État</span>
             <Combobox
               options={[
                 { value: "", label: "Non définie" },

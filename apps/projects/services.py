@@ -12,7 +12,15 @@ from apps.common.audit import get_project_audit_log, record_changes, record_even
 from apps.common.models import AuditLogEntry
 from apps.common.permissions import check_permission
 
-from .models import Project, ProjectCoverUpload, ProjectMembership, ProjectPhase, ProjectVersion, SpecSection
+from .models import (
+    Project,
+    ProjectCoverUpload,
+    ProjectMembership,
+    ProjectMilestone,
+    ProjectPhase,
+    ProjectVersion,
+    SpecSection,
+)
 
 
 # --- Cache d'appartenances pour la sérialisation d'une liste --------------
@@ -232,10 +240,6 @@ def _ensure_can_edit_documentation(actor, project):
     _require_manager(actor, project)
 
 
-def _ensure_can_manage_project_planning(actor, project):
-    _require_manager(actor, project)
-
-
 def _ensure_can_manage_project_communication(actor, project):
     # Configuration des canaux de communication (adresses mail, canaux Teams,
     # connexion Office 365) — réservée au chef de projet. Voir apps.communication.
@@ -310,10 +314,6 @@ def can_edit_documentation(user, project):
     return _check(_ensure_can_edit_documentation, user, project)
 
 
-def can_manage_project_planning(user, project):
-    return _check(_ensure_can_manage_project_planning, user, project)
-
-
 def can_manage_project_communication(user, project):
     return _check(_ensure_can_manage_project_communication, user, project)
 
@@ -343,7 +343,6 @@ def get_project_permissions(user, project):
         "can_create_version": can_create_version(user, project),
         "can_manage_budget": can_manage_budget(user, project),
         "can_edit_documentation": can_edit_documentation(user, project),
-        "can_manage_project_planning": can_manage_project_planning(user, project),
         "can_manage_project_communication": can_manage_project_communication(user, project),
         "can_send_project_communication": can_send_project_communication(user, project),
         "can_manage_team_communication": can_manage_team_communication(user, project),
@@ -1011,3 +1010,67 @@ def save_project_phases(*, actor, project, phases):
         project=project,
     )
     return active_phases(project)
+
+
+# --- Jalons du projet (session du 2026-12-01) -------------------------------
+
+MAX_PROJECT_MILESTONES = 30
+MAX_MILESTONE_NAME_LENGTH = 80
+
+
+def active_milestones(project):
+    """Jalons actifs par date. Lit le préchargement `_active_milestones` de la
+    liste des projets quand il existe."""
+    if hasattr(project, "_active_milestones"):
+        return list(project._active_milestones)
+    return list(ProjectMilestone.objects.filter(project=project).order_by("date", "created_at"))
+
+
+def save_project_milestones(*, actor, project, milestones):
+    """Remplace la liste des jalons (chef de projet), même principe que les
+    phases : `[{id?, name, date}]`, un jalon absent est archivé (jamais
+    supprimé). Deux jalons peuvent tomber le même jour."""
+    _ensure_can_edit_details(actor, project)
+    if len(milestones) > MAX_PROJECT_MILESTONES:
+        raise ProjectValidationError(f"{MAX_PROJECT_MILESTONES} jalons au maximum.")
+
+    cleaned = []
+    for raw in milestones:
+        name = " ".join(str(raw.get("name") or "").split())
+        if not name:
+            raise ProjectValidationError("Chaque jalon doit avoir un nom.")
+        if len(name) > MAX_MILESTONE_NAME_LENGTH:
+            raise ProjectValidationError(f"« {name[:30]}… » dépasse {MAX_MILESTONE_NAME_LENGTH} caractères.")
+        date = raw.get("date")
+        if date is None:
+            raise ProjectValidationError(f"Le jalon « {name} » n'a pas de date.")
+        cleaned.append({"id": str(raw["id"]) if raw.get("id") else None, "name": name, "date": date})
+
+    existing = {str(milestone.id): milestone for milestone in ProjectMilestone.objects.filter(project=project)}
+    if any(item["id"] and item["id"] not in existing for item in cleaned):
+        raise ProjectValidationError("Jalon inconnu pour ce projet.")
+
+    kept = set()
+    for item in cleaned:
+        milestone = existing.get(item["id"]) if item["id"] else None
+        if milestone is None:
+            milestone = ProjectMilestone.objects.create(project=project, name=item["name"], date=item["date"])
+        elif milestone.name != item["name"] or milestone.date != item["date"]:
+            milestone.name = item["name"]
+            milestone.date = item["date"]
+            milestone.save(update_fields=["name", "date", "updated_at"])
+        kept.add(str(milestone.id))
+    for milestone_id, milestone in existing.items():
+        if milestone_id not in kept:
+            milestone.status = "archived"
+            milestone.save(update_fields=["status", "updated_at"])
+
+    summary = ", ".join(f"{item['name']} ({item['date']:%d/%m/%Y})" for item in sorted(cleaned, key=lambda i: i["date"]))
+    record_event(
+        project,
+        actor=actor,
+        verb="milestones_updated",
+        description=f"Jalons du projet : {summary or 'aucun'}",
+        project=project,
+    )
+    return active_milestones(project)

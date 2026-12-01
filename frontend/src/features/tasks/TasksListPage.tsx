@@ -48,7 +48,7 @@ import { buildTaskCreatePayload } from "./taskCreatePayload";
 import { TaskAccordion } from "./TaskAccordion";
 import { useTaskTransitions } from "./useTaskTransitions";
 import "./TasksListPage.css";
-import { ProjectPhaseBadge } from "../projects/ProjectPhaseBadge";
+import { ProjectStateBadge } from "../projects/ProjectStateBadge";
 
 type Mode = "mine" | "team";
 
@@ -81,7 +81,7 @@ const TASK_COLUMNS: ColumnDef<TaskColumnKey>[] = [
   { key: "priority", label: "Priorité" },
   { key: "assignee", label: "Assigné à" },
   { key: "project", label: "Projet" },
-  { key: "phase", label: "Phase du projet" },
+  { key: "phase", label: "État du projet" },
   { key: "deadline", label: "Échéance" },
   { key: "estimated_hours", label: "Temps estimé" },
   { key: "time_spent", label: "Temps passé" },
@@ -599,7 +599,7 @@ export function TasksListPage({ focusTaskId }: TasksListPageProps = {}) {
                     <SortableColumnHeader label="Projet" columnKey="project" sortKey={sortKey} direction={direction} onSort={toggleSort} />
                   )}
                   {visibleColumns.has("phase") && (
-                    <SortableColumnHeader label="Phase" columnKey="phase" sortKey={sortKey} direction={direction} onSort={toggleSort} />
+                    <SortableColumnHeader label="État" columnKey="phase" sortKey={sortKey} direction={direction} onSort={toggleSort} />
                   )}
                   {visibleColumns.has("deadline") && (
                     <SortableColumnHeader label="Échéance" columnKey="deadline" sortKey={sortKey} direction={direction} onSort={toggleSort} />
@@ -674,13 +674,13 @@ export function TasksListPage({ focusTaskId }: TasksListPageProps = {}) {
                         </td>
                       )}
                       {visibleColumns.has("phase") && (
-                        <td data-label="Phase">
+                        <td data-label="État">
                           {(() => {
                             const project = task.project ? projectById.get(task.project) : undefined;
-                            if (!project || (!project.phase && !project.current_phase)) {
+                            if (!project || !project.phase) {
                               return <span className="tasks-list-page__empty-cell">—</span>;
                             }
-                            return <ProjectPhaseBadge project={project} />;
+                            return <ProjectStateBadge project={project} />;
                           })()}
                         </td>
                       )}

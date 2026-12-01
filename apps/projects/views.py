@@ -13,7 +13,7 @@ from apps.common.serializers import ProjectHistoryEntrySerializer
 from apps.common.views import ListOnlyFilterMixin
 
 from .filters import ProjectFilterSet
-from .models import Project, ProjectMembership, ProjectPhase, ProjectVersion
+from .models import Project, ProjectMembership, ProjectMilestone, ProjectPhase, ProjectVersion
 from .schema import project_schema
 from .serializers import (
     NON_REJECTED_TASK_STATUSES,
@@ -26,6 +26,7 @@ from .serializers import (
     ProjectMemberRemoveSerializer,
     ProjectMemberRoleSerializer,
     ProjectNotepadUpdateSerializer,
+    ProjectMilestonesUpdateSerializer,
     ProjectPhasesUpdateSerializer,
     ProjectSerializer,
     ProjectVersionCreateSerializer,
@@ -52,6 +53,7 @@ from .services import (
     prefetched_project_roles,
     remove_project_member,
     reopen_project,
+    save_project_milestones,
     save_project_phases,
     update_project_details,
     upload_project_cover,
@@ -112,6 +114,11 @@ class ProjectViewSet(
                     "phases",
                     queryset=ProjectPhase.objects.order_by("due_date", "created_at"),
                     to_attr="_active_phases",
+                ),
+                Prefetch(
+                    "milestones",
+                    queryset=ProjectMilestone.objects.order_by("date", "created_at"),
+                    to_attr="_active_milestones",
                 ),
             )
             .annotate(
@@ -292,6 +299,23 @@ class ProjectViewSet(
         serializer.is_valid(raise_exception=True)
         try:
             save_project_phases(actor=request.user, project=project, phases=serializer.validated_data["phases"])
+        except ProjectPermissionError as exc:
+            return Response({"detail": str(exc)}, status=403)
+        except ProjectValidationError as exc:
+            return Response({"detail": str(exc)}, status=400)
+        return Response(self.get_serializer(project).data)
+
+    @action(detail=True, methods=["put"])
+    def milestones(self, request, pk=None):
+        """Jalons du projet (session du 2026-12-01) : liste complète, chef de
+        projet uniquement. Les jalons absents sont archivés."""
+        project = self.get_object()
+        serializer = ProjectMilestonesUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            save_project_milestones(
+                actor=request.user, project=project, milestones=serializer.validated_data["milestones"]
+            )
         except ProjectPermissionError as exc:
             return Response({"detail": str(exc)}, status=403)
         except ProjectValidationError as exc:

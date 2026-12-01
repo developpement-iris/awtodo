@@ -15,19 +15,19 @@ import { DocumentationTab } from "./DocumentationTab";
 import { EvaluationsTab } from "../evaluations/EvaluationsTab";
 import { HistoryTab } from "./HistoryTab";
 import { NotesTab } from "./NotesTab";
-import { ProjectPlanningTab } from "../planning/ProjectPlanningTab";
+import { PlanificationTab } from "./PlanificationTab";
 import { ProjectAdminTab } from "./ProjectAdminTab";
 import { SpecTab } from "./SpecTab";
 import { StatsTab } from "./StatsTab";
 import "./ProjectDetailView.css";
-import { ProjectPhaseBadge } from "./ProjectPhaseBadge";
+import { ProjectCurrentPhaseBadge, ProjectStateBadge } from "./ProjectStateBadge";
 
 type Tab =
   | "tasks"
   | "spec"
   | "notepad"
   | "maintenance"
-  | "planning"
+  | "planification"
   | "documentation"
   | "evaluations"
   | "communication"
@@ -41,7 +41,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "spec", label: "Cahier des charges" },
   { id: "notepad", label: "Bloc-notes" },
   { id: "maintenance", label: "Incidents" },
-  { id: "planning", label: "Planning" },
+  { id: "planification", label: "Planification" },
   { id: "documentation", label: "Documentation" },
   { id: "evaluations", label: "Évaluations" },
   { id: "communication", label: "Communication" },
@@ -65,7 +65,7 @@ export function ProjectDetailView({ project: initialProject, onBack }: ProjectDe
   // lecture seule. `can_contribute` (faux pour un lecteur) masque le reste.
   const contributorOnlyTabs: Tab[] = [
     "maintenance",
-    "planning",
+    "planification",
     "documentation",
     "communication",
     "stats",
@@ -142,7 +142,8 @@ export function ProjectDetailView({ project: initialProject, onBack }: ProjectDe
             tone={projectStatusTone(project.status)}
             icon={projectStatusIcon(project.status)}
           />
-          <ProjectPhaseBadge project={project} />
+          <ProjectStateBadge project={project} />
+          <ProjectCurrentPhaseBadge project={project} />
           {project.permissions.can_close && (
             <motion.button
               type="button"
@@ -196,7 +197,7 @@ export function ProjectDetailView({ project: initialProject, onBack }: ProjectDe
           {tab === "spec" && <SpecTab project={project} />}
           {tab === "notepad" && <NotesTab project={project} onSaved={setProject} />}
           {tab === "maintenance" && <IncidentsPage scopedProject={project} />}
-          {tab === "planning" && <ProjectPlanningTab project={project} />}
+          {tab === "planification" && <PlanificationTab project={project} onUpdated={setProject} />}
           {tab === "documentation" && <DocumentationTab project={project} />}
           {tab === "evaluations" && <EvaluationsTab project={project} />}
           {tab === "communication" && <CommunicationTab project={project} />}

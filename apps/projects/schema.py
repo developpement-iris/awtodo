@@ -14,6 +14,7 @@ from .serializers import (
     ProjectMemberRemoveSerializer,
     ProjectMemberRoleSerializer,
     ProjectNotepadUpdateSerializer,
+    ProjectMilestonesUpdateSerializer,
     ProjectPhasesUpdateSerializer,
     ProjectSerializer,
     ProjectVersionCreateSerializer,
@@ -50,6 +51,11 @@ project_schema = extend_schema_view(
             "Une phase commence le lendemain de la précédente ; une phase absente est archivée."
         ),
         request=ProjectPhasesUpdateSerializer,
+        responses=ProjectSerializer,
+    ),
+    milestones=extend_schema(
+        description="Jalons (dates clés) : liste complète `[{id?, name, date}]`, chef de projet. Un jalon absent est archivé.",
+        request=ProjectMilestonesUpdateSerializer,
         responses=ProjectSerializer,
     ),
     cover=[

@@ -364,64 +364,6 @@ class PlanningApiTests(APITestCase):
         )
         self.assertEqual(r.status_code, 400)
 
-    # --- Planning projet -------------------------------------------
-    def test_project_planning_manager_creates_member_reads(self):
-        self._as(self.mgr)
-        r = self.client.post(
-            f"/api/v1/planning/projects/{self.project.id}/entries/",
-            {
-                "title": "Jalon 1", "kind": "jalon",
-                "start": "2026-06-15T09:00:00+02:00", "end": "2026-06-15T10:00:00+02:00",
-            },
-            format="json",
-        )
-        self.assertEqual(r.status_code, 201)
-
-        self._as(self.member)
-        r = self.client.get(
-            f"/api/v1/planning/projects/{self.project.id}/entries/", {"from": FROM, "to": TO}
-        )
-        self.assertEqual(r.status_code, 200)
-        self.assertEqual(len(r.data["entries"]), 1)
-        self.assertFalse(r.data["can_manage"])
-
-        # Le membre voit aussi l'entrée dans son calendrier personnel.
-        self.assertEqual(len(self._calendar(self.member).data["project_entries"]), 1)
-
-    def test_project_entry_accepts_multiple_assignees(self):
-        other_member = User.objects.create(username="mbr2", email="mbr2@x.io")
-        ProjectMembership.objects.create(project=self.project, user=other_member, role="membre")
-        self._as(self.mgr)
-        r = self.client.post(
-            f"/api/v1/planning/projects/{self.project.id}/entries/",
-            {
-                "title": "Revue",
-                "start": "2026-06-15T09:00:00+02:00",
-                "end": "2026-06-15T10:00:00+02:00",
-                "assignees": [str(self.member.id), str(other_member.id)],
-            },
-            format="json",
-        )
-        self.assertEqual(r.status_code, 201)
-        assignee_ids = {u["id"] for u in r.data["assignees"]}
-        self.assertEqual(assignee_ids, {str(self.member.id), str(other_member.id)})
-
-    def test_member_cannot_create_project_entry(self):
-        self._as(self.member)
-        r = self.client.post(
-            f"/api/v1/planning/projects/{self.project.id}/entries/",
-            {"title": "X", "start": "2026-06-15T09:00:00+02:00", "end": "2026-06-15T10:00:00+02:00"},
-            format="json",
-        )
-        self.assertEqual(r.status_code, 403)
-
-    def test_outsider_gets_404_on_project_planning(self):
-        self._as(self.outsider)
-        r = self.client.get(
-            f"/api/v1/planning/projects/{self.project.id}/entries/", {"from": FROM, "to": TO}
-        )
-        self.assertEqual(r.status_code, 404)
-
     # --- Partage de calendrier ------------------------------------
     def test_share_overlay_visible_then_revoked(self):
         CalendarEvent.objects.create(
@@ -482,27 +424,3 @@ class PlanningApiTests(APITestCase):
         with override_settings(DEBUG=False):
             r = self.client.get("/api/v1/planning/calendar/", {"from": FROM, "to": TO})
             self.assertIn(r.status_code, (401, 403))
-
-
-@override_settings(
-    DEBUG=True,
-    REST_FRAMEWORK={
-        "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.AllowAny"],
-        "DEFAULT_AUTHENTICATION_CLASSES": ["apps.accounts.authentication.DebugUserIdAuthentication"],
-    },
-)
-class ProjectPlanningPermissionFlagTests(APITestCase):
-    def test_flag_exposed_on_project(self):
-        mgr = User.objects.create(username="mgr")
-        member = User.objects.create(username="mbr")
-        project = Project.objects.create(name="P", project_type="collaboratif")
-        ProjectMembership.objects.create(project=project, user=mgr, role="chef_de_projet")
-        ProjectMembership.objects.create(project=project, user=member, role="membre")
-
-        self.client.credentials(HTTP_X_DEBUG_USER_ID=str(mgr.id))
-        r = self.client.get(f"/api/v1/projects/{project.id}/")
-        self.assertTrue(r.data["permissions"]["can_manage_project_planning"])
-
-        self.client.credentials(HTTP_X_DEBUG_USER_ID=str(member.id))
-        r = self.client.get(f"/api/v1/projects/{project.id}/")
-        self.assertFalse(r.data["permissions"]["can_manage_project_planning"])

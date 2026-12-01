@@ -15,11 +15,11 @@ from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.accounts.services import is_organisation_admin
-from apps.common.audit import record_changes, record_event
+from apps.common.audit import record_changes
 from apps.common.permissions import check_permission
 from apps.communication.services import get_o365_connection
 from apps.projects.models import Project, ProjectMembership
-from apps.projects.services import accessible_projects, contributor_projects, is_project_manager, is_project_member
+from apps.projects.services import accessible_projects, contributor_projects, is_project_member
 
 from . import workload
 from .graph_client import list_graph_busy_slots
@@ -45,10 +45,7 @@ from .signals import (
     calendar_event_updated,
     event_participant_invited,
     event_participant_removed,
-    project_planning_entry_assignee_added,
-    project_planning_entry_assignee_removed,
     project_planning_entry_cancelled,
-    project_planning_entry_updated,
     scheduled_block_cancelled,
     scheduled_block_created,
     scheduled_block_updated,
@@ -327,36 +324,7 @@ def _block_dict(block):
     }
 
 
-def _project_entry_occurrence_dict(occ, *, actor):
-    entry = occ["source"]
-    return {
-        "type": "project_entry",
-        "id": str(entry.id),
-        "occurrence_start": _iso(occ["occurrence_start"]),
-        "start": _iso(occ["start"]),
-        "end": _iso(occ["end"]),
-        "all_day": entry.all_day,
-        "title": entry.title,
-        "description": entry.description,
-        "kind": entry.kind,
-        "kind_display": entry.get_kind_display(),
-        "status": entry.status,
-        "project_id": str(entry.project_id),
-        "project_name": entry.project.name,
-        "assignees": [_user_dict(user) for user in entry.assignees.all()],
-        "recurrence_rule": entry.recurrence_rule,
-        "is_recurring": bool(entry.recurrence_rule),
-        "permissions": {"can_manage": is_project_manager(actor, entry.project)},
-    }
-
-
 # --- Agrégat calendrier ---------------------------------------------------
-
-
-def _member_project_ids(actor):
-    return list(
-        ProjectMembership.objects.filter(user=actor, status="active").values_list("project_id", flat=True)
-    )
 
 
 logger = logging.getLogger(__name__)
@@ -414,7 +382,7 @@ def get_outlook_busy(*, actor, window_start, window_end):
     }
 
 
-def get_calendar(*, actor, window_start, window_end, owner_ids=None, project_ids=None, include_outlook=False):
+def get_calendar(*, actor, window_start, window_end, owner_ids=None, include_outlook=False):
     _require_actor(actor)
     _validate_window(window_start, window_end)
 
@@ -439,18 +407,6 @@ def get_calendar(*, actor, window_start, window_end, owner_ids=None, project_ids
         for b in blocks
         if _overlaps(b.start, b.end, window_start, window_end)
     ]
-
-    # Planning des projets dont je suis membre.
-    member_project_ids = _member_project_ids(actor)
-    if project_ids:
-        wanted = {str(pid) for pid in project_ids}
-        member_project_ids = [pid for pid in member_project_ids if str(pid) in wanted]
-    entries = list(
-        ProjectPlanningEntry.objects.filter(project_id__in=member_project_ids)
-        .select_related("project")
-        .prefetch_related("assignees")
-    )
-    entry_occs = expand_occurrences(entries, window_start, window_end)
 
     # Calendriers partagés avec moi (lecture seule).
     shares = CalendarShare.objects.filter(grantee=actor).select_related("owner")
@@ -491,7 +447,6 @@ def get_calendar(*, actor, window_start, window_end, owner_ids=None, project_ids
         "window_end": _iso(window_end),
         "events": [_event_occurrence_dict(occ, actor=actor) for occ in event_occs],
         "blocks": block_dicts,
-        "project_entries": [_project_entry_occurrence_dict(occ, actor=actor) for occ in entry_occs],
         "shared": shared,
     }
     if include_outlook:
@@ -824,161 +779,26 @@ def cancel_block(*, actor, block):
     return block
 
 
-# --- Planning projet -------------------------------------------------
+# --- Planning projet : retiré (session du 2026-12-01) -------------------
+#
+# L'onglet « Planning » du projet est remplacé par « Planification » (état,
+# phases, jalons — apps.projects). Les entrées existantes restent en base,
+# annulées, jamais supprimées : `retire_project_planning` les annule une à
+# une en émettant `project_planning_entry_cancelled`, ce qui retire leurs
+# copies des agendas Outlook des assignés (`apps.planning.signals`).
 
 
-def _ensure_can_manage_project_planning(actor, project):
-    _require_actor(actor)
-    if not is_project_manager(actor, project):
-        raise PlanningPermissionError("Seul un chef de projet peut modifier le planning du projet.")
-
-
-def _ensure_can_view_project_planning(actor, project):
-    _require_actor(actor)
-    if not is_project_member(actor, project):
-        raise PlanningPermissionError("Seul un membre du projet peut consulter son planning.")
-
-
-def list_project_entries(*, actor, project, window_start, window_end):
-    _ensure_can_view_project_planning(actor, project)
-    _validate_window(window_start, window_end)
-    entries = list(
-        ProjectPlanningEntry.objects.filter(project=project)
-        .select_related("project")
-        .prefetch_related("assignees")
-    )
-    occs = expand_occurrences(entries, window_start, window_end)
-    return {
-        "can_manage": is_project_manager(actor, project),
-        "entries": [_project_entry_occurrence_dict(occ, actor=actor) for occ in occs],
-    }
-
-
-def _ensure_assignees_are_members(project, users):
-    for user in users:
-        if not is_project_member(user, project):
-            raise PlanningValidationError("Chaque personne assignée doit être membre du projet.")
-
-
-def create_project_entry(
-    *,
-    actor,
-    project,
-    title,
-    start,
-    end,
-    kind="autre",
-    all_day=False,
-    description="",
-    assignees=None,
-    recurrence_rule="",
-):
-    _ensure_can_manage_project_planning(actor, project)
-    if not title or not title.strip():
-        raise PlanningValidationError("Le titre est obligatoire.")
-    _validate_window(start, end)
-    if kind not in dict(ProjectPlanningEntry.KIND_CHOICES):
-        raise PlanningValidationError("Type d'entrée invalide.")
-    assignees = assignees or []
-    _ensure_assignees_are_members(project, assignees)
-    rule = _validate_recurrence_rule(recurrence_rule, start)
-    entry = ProjectPlanningEntry.objects.create(
-        project=project,
-        title=title.strip()[:255],
-        description=description or "",
-        kind=kind,
-        all_day=all_day,
-        start=start,
-        end=end,
-        recurrence_rule=rule,
-    )
-    # Un ajout à la fois (pas `.set()`) : chaque assigné émet
-    # individuellement `project_planning_entry_assignee_added`, même principe
-    # que `create_event`/`add_participant` pour un événement personnel — une
-    # synchro Outlook par destinataire, pas un fan-out générique.
-    for user in assignees:
-        entry.assignees.add(user)
-        project_planning_entry_assignee_added.send(sender=ProjectPlanningEntry, entry=entry, user=user, actor=actor)
-    record_event(
-        entry, actor=actor, verb="created", description=f"Entrée de planning créée : « {entry.title} »", project=project
-    )
-    return entry
-
-
-def update_project_entry(
-    *,
-    actor,
-    entry,
-    title=_UNSET,
-    description=_UNSET,
-    kind=_UNSET,
-    all_day=_UNSET,
-    assignees=_UNSET,
-    start=_UNSET,
-    end=_UNSET,
-    recurrence_rule=_UNSET,
-):
-    _ensure_can_manage_project_planning(actor, entry.project)
-    new_start = entry.start if start is _UNSET else start
-    new_end = entry.end if end is _UNSET else end
-    _validate_window(new_start, new_end)
-    with record_changes(entry, actor=actor, project=entry.project):
-        if title is not _UNSET:
-            if not title or not title.strip():
-                raise PlanningValidationError("Le titre est obligatoire.")
-            entry.title = title.strip()[:255]
-        if description is not _UNSET:
-            entry.description = description or ""
-        if kind is not _UNSET:
-            if kind not in dict(ProjectPlanningEntry.KIND_CHOICES):
-                raise PlanningValidationError("Type d'entrée invalide.")
-            entry.kind = kind
-        if all_day is not _UNSET:
-            entry.all_day = all_day
-        if start is not _UNSET:
-            entry.start = start
-        if end is not _UNSET:
-            entry.end = end
-        if recurrence_rule is not _UNSET:
-            entry.recurrence_rule = _validate_recurrence_rule(recurrence_rule, new_start)
-        entry.save()
-
-    # Hors du bloc `record_changes` : un M2M n'est pas un champ suivi par son
-    # diff (voir apps.common.audit.record_changes, limité à
-    # `instance._meta.fields`) — géré séparément ici, avec un signal par
-    # assigné ajouté/retiré pour que la synchro Outlook cible le bon
-    # destinataire (pas un fan-out générique qui resynchroniserait tout le
-    # monde à chaque changement).
-    if assignees is not _UNSET:
-        _ensure_assignees_are_members(entry.project, assignees)
-        previous_ids = set(entry.assignees.values_list("id", flat=True))
-        new_ids = {user.id for user in assignees}
-        added = [user for user in assignees if user.id not in previous_ids]
-        removed_ids = previous_ids - new_ids
-        entry.assignees.set(assignees)
-        for user in added:
-            project_planning_entry_assignee_added.send(
-                sender=ProjectPlanningEntry, entry=entry, user=user, actor=actor
-            )
-        for user_id in removed_ids:
-            project_planning_entry_assignee_removed.send(
-                sender=ProjectPlanningEntry, entry=entry, user_id=user_id, actor=actor
-            )
-
-    # Changement de contenu (titre/horaire/description/...) : répercuté sur
-    # la copie Outlook de chaque assigné *déjà* sur l'entrée (le jeu
-    # d'assignés lui-même ne change pas ici, voir ci-dessus) — même
-    # principe que `calendar_event_updated`/`sync_event_to_all_participants_outlook`.
-    project_planning_entry_updated.send(sender=ProjectPlanningEntry, entry=entry, actor=actor)
-    return entry
-
-
-def cancel_project_entry(*, actor, entry):
-    _ensure_can_manage_project_planning(actor, entry.project)
-    entry.status = "annule"
-    entry.save(update_fields=["status", "updated_at"])
-    project_planning_entry_cancelled.send(sender=ProjectPlanningEntry, entry=entry, actor=actor)
-    return entry
+def retire_project_planning():
+    """Annule toutes les entrées encore actives du planning projet. Renvoie
+    le nombre d'entrées annulées. Lancé une fois, à la main
+    (`manage.py retire_project_planning`)."""
+    count = 0
+    for entry in ProjectPlanningEntry.objects.select_related("project"):
+        entry.status = "annule"
+        entry.save(update_fields=["status", "updated_at"])
+        project_planning_entry_cancelled.send(sender=ProjectPlanningEntry, entry=entry, actor=None)
+        count += 1
+    return count
 
 
 # --- Partage de calendrier ------------------------------------------
@@ -1213,10 +1033,9 @@ def get_workload(*, actor, first_day, last_day, granularity="month", project_ids
     """Deux indicateurs par personne et par période :
     - `projects_count` : projets dont elle est membre ou chef de projet (jamais
       lecteur) et qui sont en cours sur la période ;
-    - `half_days` : demi-journées réellement planifiées, soit les entrées à
-      horaires du planning projet dont elle est assignée, et les créneaux
-      posés sur des tâches ou incidents d'un projet. Les entrées « journée
-      entière » ne comptent pas (ce sont des périodes, pas du temps travaillé).
+    - `half_days` : demi-journées réellement planifiées, soit les créneaux
+      posés sur des tâches ou incidents d'un projet (le planning projet a été
+      retiré le 2026-12-01).
     Le détail nomme seulement les projets que l'acteur peut voir ; les autres
     sont regroupés (`hidden_*`)."""
     _require_actor(actor)
@@ -1262,16 +1081,6 @@ def get_workload(*, actor, first_day, last_day, granularity="month", project_ids
         }
         if slots:
             planned.setdefault(user_id, {}).setdefault(project_id, set()).update(slots)
-
-    entries = list(
-        ProjectPlanningEntry.objects.filter(all_day=False, start__lt=window_end, assignees__in=people_ids)
-        .distinct()
-        .prefetch_related("assignees")
-    )
-    for occ in expand_occurrences(entries, window_start, window_end):
-        for user in occ["source"].assignees.all():
-            if user.id in people_ids:
-                add(user.id, occ["source"].project_id, occ["start"], occ["end"])
 
     blocks = ScheduledBlock.objects.filter(
         owner_id__in=people_ids, start__lt=window_end, end__gt=window_start

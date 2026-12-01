@@ -156,7 +156,7 @@ export function buildYearSegments(periodStart: Date, periodEnd: Date): Segment[]
 }
 
 /** Étendue de la vue globale : du mois du plus ancien début au mois de la
- * plus lointaine échéance (phases comprises), aujourd'hui toujours inclus. */
+ * plus lointaine échéance (phases et jalons compris), aujourd'hui toujours inclus. */
 export function globalRange(items: GanttItem[], today: Date): { start: Date; end: Date } {
   let min = today;
   let max = today;
@@ -168,6 +168,11 @@ export function globalRange(items: GanttItem[], today: Date): { start: Date; end
       const due = parseIsoDate(phase.due_date);
       if (phaseStart < min) min = phaseStart;
       if (due > max) max = due;
+    }
+    for (const milestone of item.project.milestones) {
+      const day = parseIsoDate(milestone.date);
+      if (day < min) min = day;
+      if (day > max) max = day;
     }
   }
   return { start: unitStart(min, "month"), end: shiftUnit(unitStart(max, "month"), "month", 1) };

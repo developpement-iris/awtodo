@@ -4,7 +4,6 @@ from apps.accounts.models import User
 from apps.incidents.models import Incident
 from apps.tasks.models import Task
 
-from .models import ProjectPlanningEntry
 
 
 class _AtLeastOneFieldSerializer(serializers.Serializer):
@@ -85,32 +84,6 @@ class BlockCreateSerializer(serializers.Serializer):
 class BlockUpdateSerializer(_AtLeastOneFieldSerializer):
     start = serializers.DateTimeField(required=False)
     end = serializers.DateTimeField(required=False)
-
-
-class ProjectEntryCreateSerializer(serializers.Serializer):
-    title = serializers.CharField(max_length=255)
-    description = serializers.CharField(required=False, allow_blank=True, default="")
-    kind = serializers.ChoiceField(choices=ProjectPlanningEntry.KIND_CHOICES, required=False, default="autre")
-    start = serializers.DateTimeField()
-    end = serializers.DateTimeField()
-    all_day = serializers.BooleanField(required=False, default=False)
-    # Plusieurs assignés possibles (session du 2026-10-05) — remplace
-    # l'ancien `assignee` unique.
-    assignees = serializers.PrimaryKeyRelatedField(
-        queryset=User.objects.all(), many=True, required=False, default=list
-    )
-    recurrence_rule = serializers.CharField(required=False, allow_blank=True, default="")
-
-
-class ProjectEntryUpdateSerializer(_AtLeastOneFieldSerializer):
-    title = serializers.CharField(max_length=255, required=False)
-    description = serializers.CharField(required=False, allow_blank=True)
-    kind = serializers.ChoiceField(choices=ProjectPlanningEntry.KIND_CHOICES, required=False)
-    start = serializers.DateTimeField(required=False)
-    end = serializers.DateTimeField(required=False)
-    all_day = serializers.BooleanField(required=False)
-    assignees = serializers.PrimaryKeyRelatedField(queryset=User.objects.all(), many=True, required=False)
-    recurrence_rule = serializers.CharField(required=False, allow_blank=True)
 
 
 class ShareCreateSerializer(serializers.Serializer):

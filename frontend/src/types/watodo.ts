@@ -157,7 +157,6 @@ export interface ProjectPermissions {
   can_create_version: boolean;
   can_manage_budget: boolean;
   can_edit_documentation: boolean;
-  can_manage_project_planning: boolean;
   can_manage_project_communication: boolean;
   can_send_project_communication: boolean;
   // Canaux au niveau groupe (session du 2026-10-07) — vrai si l'acteur est
@@ -422,7 +421,15 @@ export interface Project {
   // Phases personnalisées (session du 2026-11-16) : début calculé, échéance saisie.
   phases: ProjectPhasePeriod[];
   current_phase: ProjectPhasePeriod | null;
+  /** Jalons (dates clés), par date (session du 2026-12-01). */
+  milestones: ProjectMilestone[];
   created_at: string;
+}
+
+export interface ProjectMilestone {
+  id: string;
+  name: string;
+  date: string;
 }
 
 export interface ProjectPhasePeriod {
@@ -905,36 +912,11 @@ export interface ScheduledBlock {
   } | null;
 }
 
-export type ProjectPlanningKind = "jalon" | "phase" | "reunion" | "autre";
-
-export interface ProjectPlanningOccurrence {
-  type: "project_entry";
-  id: string;
-  occurrence_start: string;
-  start: string;
-  end: string;
-  all_day: boolean;
-  title: string;
-  description: string;
-  kind: ProjectPlanningKind;
-  kind_display: string;
-  status: "confirme" | "annule";
-  project_id: string;
-  project_name: string;
-  // Plusieurs assignés possibles (session du 2026-10-05) — remplace
-  // l'ancien `assignee` unique.
-  assignees: CalendarUser[];
-  recurrence_rule: string;
-  is_recurring: boolean;
-  permissions: { can_manage: boolean };
-}
-
 export interface CalendarBundle {
   window_start: string;
   window_end: string;
   events: CalendarEventOccurrence[];
   blocks: ScheduledBlock[];
-  project_entries: ProjectPlanningOccurrence[];
   shared: {
     owner: CalendarUser;
     share_id: string;
@@ -952,11 +934,6 @@ export interface OutlookBusySlot {
   start: string;
   end: string;
   all_day: boolean;
-}
-
-export interface ProjectPlanningBundle {
-  can_manage: boolean;
-  entries: ProjectPlanningOccurrence[];
 }
 
 export interface CalendarShare {

@@ -151,6 +151,10 @@ export function RoadmapPrintView({ groups, start, end, today, summary, onDone }:
           Phase en cours
         </li>
         <li>
+          <span className="roadmap-print__swatch roadmap-print__swatch--milestone" />
+          Jalon
+        </li>
+        <li>
           <span className="roadmap-print__swatch roadmap-print__swatch--late" />
           Échéance dépassée
         </li>
@@ -219,6 +223,21 @@ function PrintRow({ item, start, end }: { item: GanttItem; start: Date; end: Dat
               style={{ left: `${position.left}%`, width: `max(0.8mm, ${position.width}%)` }}
             >
               {position.width >= 3 && phase.name}
+            </span>
+          );
+        })}
+        {project.milestones.map((milestone) => {
+          const day = parseIsoDate(milestone.date);
+          const position = placeInPeriod(start, end, startOfDay(day), new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1));
+          if (!position) return null;
+          return (
+            <span
+              key={milestone.id}
+              className="roadmap-print__milestone"
+              style={{ left: `${position.left + position.width / 2}%` }}
+            >
+              <i aria-hidden="true" />
+              <em>{milestone.name}</em>
             </span>
           );
         })}

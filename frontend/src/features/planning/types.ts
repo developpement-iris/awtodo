@@ -1,11 +1,10 @@
 import type {
   CalendarEventOccurrence,
   OutlookBusySlot,
-  ProjectPlanningOccurrence,
   ScheduledBlock,
 } from "../../types/watodo";
 
-export type CalendarItemKind = "event" | "block" | "project_entry" | "shared" | "outlook";
+export type CalendarItemKind = "event" | "block" | "shared" | "outlook";
 
 /** `calendarId` de la superposition Outlook (masquable comme un calendrier). */
 export const OUTLOOK_CALENDAR_ID = "outlook";
@@ -26,7 +25,7 @@ export interface CalendarItem {
   calendarId: string;
   /** Couleur d'identité du calendrier (calendrier partagé uniquement). */
   color?: string;
-  raw: CalendarEventOccurrence | ScheduledBlock | ProjectPlanningOccurrence | OutlookBusySlot;
+  raw: CalendarEventOccurrence | ScheduledBlock | OutlookBusySlot;
 }
 
 /** Palette de couleurs d'identité de calendrier — couleurs "text" sobres,
@@ -98,21 +97,5 @@ export function outlookToItem(slot: OutlookBusySlot): CalendarItem {
     editable: false,
     calendarId: OUTLOOK_CALENDAR_ID,
     raw: slot,
-  };
-}
-
-export function projectEntryToItem(occ: ProjectPlanningOccurrence): CalendarItem {
-  return {
-    key: `project_entry:${occ.id}:${occ.occurrence_start}`,
-    kind: "project_entry",
-    id: occ.id,
-    title: occ.title,
-    subtitle: occ.kind_display,
-    start: occ.start,
-    end: occ.end,
-    allDay: occ.all_day,
-    editable: occ.permissions.can_manage,
-    calendarId: "mine",
-    raw: occ,
   };
 }

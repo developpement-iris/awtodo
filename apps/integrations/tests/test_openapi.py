@@ -35,7 +35,6 @@ NO_BODY = [
     ("post", "planning/events/{id}/cancel/"),
     ("post", "planning/blocks/{id}/cancel/"),
     ("post", "planning/shares/{id}/revoke/"),
-    ("post", "planning/projects/{project_id}/entries/{entry_id}/cancel/"),
     ("post", "integrations/api-keys/{api_key_id}/revoke/"),
     ("post", "docs/{project_id}/pages/{page_id}/publish/"),
     ("post", "docs/{project_id}/pages/{page_id}/unpublish/"),
@@ -177,7 +176,7 @@ class OpenApiContractTests(SimpleTestCase):
 
     def test_query_parameters_of_hand_written_views_are_declared(self):
         names = {p["name"] for p in self._op("get", "planning/calendar/")["parameters"]}
-        self.assertLessEqual({"from", "to", "owners", "projects", "outlook"}, names)
+        self.assertLessEqual({"from", "to", "owners", "outlook"}, names)
 
 
 @override_settings(DEBUG=True)

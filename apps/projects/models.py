@@ -215,8 +215,27 @@ class ProjectPhase(UUIDModel, TimeStampedModel, StatusLifecycleModel):
     def __str__(self):
         return f"{self.project} — {self.name}"
 
+
+class ProjectMilestone(UUIDModel, TimeStampedModel, StatusLifecycleModel):
+    """Jalon d'un projet (session du 2026-12-01) : une date clé nommée, saisie
+    par le chef de projet dans l'onglet Planification et marquée sur la
+    feuille de route. Retirer un jalon l'archive."""
+
+    STATUS_CHOICES = [("active", "Actif"), ("archived", "Archivé")]
+    ACTIVE_STATUSES = frozenset({"active"})
+
+    project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="milestones")
+    name = models.CharField(max_length=80)
+    date = models.DateField()
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="active")
+
+    class Meta:
+        default_manager_name = "all_objects"
+        base_manager_name = "all_objects"
+        ordering = ["date", "created_at"]
+
     def __str__(self):
-        return f"{self.project} — {self.label}"
+        return f"{self.project} — {self.name}"
 
 
 class ProjectMembership(UUIDModel, TimeStampedModel, StatusLifecycleModel):

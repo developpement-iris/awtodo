@@ -14,8 +14,6 @@ from .serializers import (
     EventOccurrenceUpdateSerializer,
     EventUpdateSerializer,
     ParticipantAddSerializer,
-    ProjectEntryCreateSerializer,
-    ProjectEntryUpdateSerializer,
     RespondSerializer,
     ShareCreateSerializer,
     SharePermissionsUpdateSerializer,
@@ -47,7 +45,6 @@ calendar_schema = extend_schema_view(
         parameters=[
             *_WINDOW,
             OpenApiParameter("owners", OpenApiTypes.STR, description="Identifiants séparés par des virgules."),
-            OpenApiParameter("projects", OpenApiTypes.STR, description="Identifiants séparés par des virgules."),
             OpenApiParameter("outlook", OpenApiTypes.BOOL, description="Ajoute les rendez-vous Outlook (lecture seule)."),
         ],
         responses=_OBJECT,
@@ -82,15 +79,6 @@ working_hours_schema = extend_schema_view(
     patch=extend_schema(parameters=_WORKING_HOURS, request=WorkingHoursUpdateSerializer, responses=_OBJECT),
     delete=extend_schema(parameters=_WORKING_HOURS, request=None, responses=_OBJECT),
 )
-project_planning_schema = extend_schema_view(
-    entries=[
-        extend_schema(methods=["GET"], parameters=_WINDOW, responses=_LIST),
-        extend_schema(methods=["POST"], request=ProjectEntryCreateSerializer, responses={201: _OBJECT}),
-    ],
-    entry_detail=_update(ProjectEntryUpdateSerializer),
-    entry_cancel=no_body(),
-)
-
 workload_schema = extend_schema_view(
     get=extend_schema(
         parameters=[
