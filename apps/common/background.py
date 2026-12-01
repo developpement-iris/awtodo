@@ -43,6 +43,25 @@ def _run(task, args):
         connections.close_all()
 
 
+def _run_callable(fn, args):
+    try:
+        fn(*args)
+    except Exception:
+        logger.exception("Traitement d'arrière-plan %s en échec", getattr(fn, "__name__", fn))
+    finally:
+        connections.close_all()
+
+
+def call_in_background(fn, *args):
+    """Comme `run_in_background`, pour une simple fonction (pas une tâche
+    Celery) : en arrière-plan si `BACKGROUND_THREAD_TASKS`, sinon tout de
+    suite."""
+    if getattr(settings, "BACKGROUND_THREAD_TASKS", False):
+        _get_executor().submit(_run_callable, fn, args)
+    else:
+        fn(*args)
+
+
 def run_in_background(task, *args):
     """À appeler après le commit (`transaction.on_commit`), comme `.delay()`."""
     if getattr(settings, "BACKGROUND_THREAD_TASKS", False) and settings.CELERY_TASK_ALWAYS_EAGER:

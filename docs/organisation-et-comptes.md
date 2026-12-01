@@ -310,6 +310,24 @@ Remontée directe : un jeton expiré (durée de vie 8 h, `SIMPLE_JWT.ACCESS_TOKE
 
 Pas de rafraîchissement silencieux : le `refresh` renvoyé par `POST /accounts/login/` n'est ni conservé par le frontend ni exploitable (aucun endpoint `token/refresh/` câblé).
 
+### Envoi des emails par Microsoft Graph (session du 2026-12-01)
+
+Tous les emails d'Awtodo (invitations, réinitialisation de mot de passe, notifications) passent par `send_mail` de Django. En production, `EMAIL_BACKEND=apps.common.graph_mail.GraphEmailBackend` les envoie par Microsoft Graph (`POST /users/{boîte}/sendMail`) depuis une **boîte partagée** ; l'expéditeur est toujours cette boîte. Avec `BACKGROUND_THREAD_TASKS=True`, l'envoi part dans le fil d'arrière-plan (`apps.common.background.call_in_background`) : la requête n'attend pas Graph, un échec est seulement journalisé.
+
+**Garde-fou de sécurité (raison de l'abandon du 2026-09-28)** : une application avec `Mail.Send` consenti dans Entra peut écrire au nom de **toutes** les boîtes du tenant. On ne consent donc **rien** dans Entra : le droit est accordé côté Exchange, limité à la seule boîte, par RBAC for Applications.
+
+Configuration (admin Exchange / Entra) :
+1. Boîte partagée, ex. `awtodo@reparstores.com` : `New-Mailbox -Shared -Name "Awtodo" -PrimarySmtpAddress awtodo@reparstores.com`.
+2. Inscription d'application Entra dédiée (distincte de « Awtodo – Connexion » et de celle de la synchro Outlook), un secret client, **aucune permission d'API consentie**.
+3. Exchange Online PowerShell :
+   - `New-ServicePrincipal -AppId <client id> -ObjectId <object id de l'application d'entreprise> -DisplayName "Awtodo envoi mails"`
+   - `New-ManagementScope -Name "Awtodo-boite-envoi" -RecipientRestrictionFilter "PrimarySmtpAddress -eq 'awtodo@reparstores.com'"`
+   - `New-ManagementRoleAssignment -App <client id> -Role "Application Mail.Send" -CustomResourceScope "Awtodo-boite-envoi"`
+   - Vérification : `Test-ServicePrincipalAuthorization -Identity <client id> -Resource awtodo@reparstores.com` (doit répondre vrai), et faux sur une autre boîte.
+4. Variables Clever : `EMAIL_BACKEND`, `GRAPH_MAIL_TENANT_ID`, `GRAPH_MAIL_CLIENT_ID`, `GRAPH_MAIL_CLIENT_SECRET`, `GRAPH_MAIL_SENDER`, puis redémarrage. `FRONTEND_BASE_URL` vaut par défaut `https://awtodo.reparstores.com`.
+
+Test : « Mot de passe oublié » sur son propre compte. Sans ces variables, rien ne part (backend SMTP par défaut de Django, sans serveur).
+
 ### Réinitialisation de mot de passe (implémenté — session du 2026-09-09)
 
 **Statut : implémenté. Comble le "hors périmètre explicite" noté à la fin de la section précédente** — remontée directe d'un utilisateur bloqué (identifiant réel). Même schéma qu'`Invitation` (voir modèle `PasswordResetRequest`, `apps/accounts/models.py`) : token UUID public, email avec lien cliquable, endpoints publics gardés par un `get_permissions`/`permission_classes` explicite (⚠️ même piège que `InvitationViewSet` — la permission par défaut est `IsAuthenticated` en staging/production, voir `config/settings/base.py`).
