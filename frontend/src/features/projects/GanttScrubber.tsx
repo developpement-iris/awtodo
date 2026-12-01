@@ -19,8 +19,9 @@ interface GanttScrubberProps {
   onMove: (start: Date) => void;
   /** Bords de la fenêtre réglables (vue globale) : nouvelles bornes, au pas `step`. */
   onResize?: (start: Date, end: Date) => void;
-  /** Bouton « Tout afficher », quand la vue globale est réduite. */
+  /** Bouton de retour à la taille d'origine, quand la fenêtre a été redimensionnée. */
   onReset?: () => void;
+  resetLabel?: string;
 }
 
 type Drag = { mode: "move" | "start" | "end"; x: number; start: Date; end: Date };
@@ -38,8 +39,8 @@ function quarterLabel(date: Date): string {
  * Barre glissante au-dessus du diagramme (session du 2026-12-01) : toute
  * l'étendue des projets en miniature, la période affichée en fenêtre qu'on
  * fait glisser (souris, doigt ou flèches du clavier). Un clic à côté de la
- * fenêtre la centre sur ce point. En vue globale, les bords de la fenêtre se
- * tirent pour réduire ou élargir la période.
+ * fenêtre la centre sur ce point. Les bords de la fenêtre se tirent pour
+ * réduire ou élargir la période affichée.
  */
 export function GanttScrubber({
   rangeStart,
@@ -51,6 +52,7 @@ export function GanttScrubber({
   onMove,
   onResize,
   onReset,
+  resetLabel = "Tout afficher",
 }: GanttScrubberProps) {
   const trackRef = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
@@ -180,7 +182,7 @@ export function GanttScrubber({
       </div>
       {onReset && (
         <button type="button" className="gantt-scrubber__reset" onClick={onReset}>
-          Tout afficher
+          {resetLabel}
         </button>
       )}
     </div>

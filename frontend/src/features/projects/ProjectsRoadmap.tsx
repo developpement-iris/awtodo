@@ -69,6 +69,15 @@ const FILTER_LABELS: Record<FilterKey, string> = {
   services: "Service",
 };
 
+/** Échelle dont les graduations conviennent à une durée en jours. */
+function zoomForSpan(days: number): Zoom {
+  if (days <= 10) return "week";
+  if (days <= 45) return "month";
+  if (days <= 130) return "quarter";
+  if (days <= 550) return "year";
+  return "all";
+}
+
 function readStored<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
   try {
     const saved = window.localStorage.getItem(key);
@@ -300,6 +309,9 @@ function GanttView({ projects, prefs, filtered, printSummary, onOpen }: GanttVie
   const [printing, setPrinting] = useState(false);
   // Vue globale réduite à l'aide de la barre glissante, `null` = toute l'étendue.
   const [globalWindow, setGlobalWindow] = useState<{ start: Date; end: Date } | null>(null);
+  // Fin réglée avec les poignées de la barre glissante (échelles paginées),
+  // `null` = une période entière de l'échelle choisie.
+  const [customEnd, setCustomEnd] = useState<Date | null>(null);
 
   const { items, unplaced } = useMemo(() => {
     const placed: GanttItem[] = [];
@@ -331,7 +343,33 @@ function GanttView({ projects, prefs, filtered, printSummary, onOpen }: GanttVie
   }, [globalWindow, range]);
   const narrowed = globalView.start > range.start || globalView.end < range.end;
   const periodStart = zoom === "all" ? globalView.start : pageStart;
-  const periodEnd = zoom === "all" ? globalView.end : shiftUnit(pageStart, pageUnit, 1);
+  const pageEnd = customEnd && customEnd > pageStart ? customEnd : shiftUnit(pageStart, pageUnit, 1);
+  const periodEnd = zoom === "all" ? globalView.end : pageEnd;
+  const resized = zoom !== "all" && pageEnd.getTime() !== shiftUnit(pageStart, pageUnit, 1).getTime();
+
+  // Étendue de la barre glissante, fixe pendant un glissement : en vue
+  // globale, toute la feuille de route ; sinon, une période de marge de chaque
+  // côté (aujourd'hui compris), pour que la fenêtre puisse sortir des projets.
+  const scrubberRange = useMemo(() => {
+    if (zoom === "all") return range;
+    const from = range.start < today ? range.start : today;
+    const to = range.end > today ? range.end : today;
+    return {
+      start: shiftUnit(unitStart(from, pageUnit), pageUnit, -1),
+      end: shiftUnit(unitStart(to, pageUnit), pageUnit, 2),
+    };
+  }, [zoom, range, today, pageUnit]);
+
+  // Fenêtre déplacée sur une échelle paginée : sa durée est conservée.
+  function movePage(start: Date) {
+    if (customEnd) setCustomEnd(shiftUnit(start, "day", daysBetween(pageStart, pageEnd)));
+    setPageStart(start);
+  }
+
+  function shiftPage(step: number) {
+    setPageStart(shiftUnit(pageStart, pageUnit, step));
+    if (customEnd) setCustomEnd(shiftUnit(customEnd, pageUnit, step));
+  }
 
   function moveGlobalView(start: Date) {
     const months =
@@ -346,7 +384,7 @@ function GanttView({ projects, prefs, filtered, printSummary, onOpen }: GanttVie
   const totalDays = daysBetween(periodStart, periodEnd);
   const showsToday = today >= periodStart && today < periodEnd;
   // La barre glissante peut décaler la période hors des bornes d'un mois, d'un trimestre…
-  const aligned = zoom === "all" || unitStart(pageStart, pageUnit).getTime() === pageStart.getTime();
+  const aligned = zoom === "all" || (!resized && unitStart(pageStart, pageUnit).getTime() === pageStart.getTime());
   const heading = aligned
     ? periodLabel(periodStart, periodEnd, zoom)
     : `${RANGE_FORMAT.format(periodStart)} – ${START_FORMAT.format(shiftUnit(periodEnd, "day", -1))}`;
@@ -355,12 +393,18 @@ function GanttView({ projects, prefs, filtered, printSummary, onOpen }: GanttVie
     // Reste autour d'aujourd'hui s'il est visible, sinon autour de la
     // période actuellement consultée.
     if (next !== "all") setPageStart(unitStart(showsToday ? today : periodStart, next));
+    setCustomEnd(null);
     setZoom(next);
     store(ZOOM_STORAGE_KEY, next);
   }
 
   const groups = useMemo(() => groupItems(items, groupBy), [items, groupBy]);
-  const segments = useMemo(() => buildSegments(periodStart, periodEnd, zoom), [periodStart, periodEnd, zoom]);
+  // Graduations adaptées à la durée affichée quand la fenêtre a été redimensionnée.
+  const tickZoom: Zoom = resized ? zoomForSpan(daysBetween(periodStart, periodEnd)) : zoom;
+  const segments = useMemo(
+    () => buildSegments(periodStart, periodEnd, tickZoom),
+    [periodStart, periodEnd, tickZoom],
+  );
   const years = useMemo(
     () => (zoom === "all" ? buildYearSegments(periodStart, periodEnd) : []),
     [periodStart, periodEnd, zoom],
@@ -424,15 +468,31 @@ function GanttView({ projects, prefs, filtered, printSummary, onOpen }: GanttVie
 
       {items.length > 0 && (
         <GanttScrubber
-          rangeStart={range.start}
-          rangeEnd={range.end}
+          rangeStart={scrubberRange.start}
+          rangeEnd={scrubberRange.end}
           periodStart={periodStart}
           periodEnd={periodEnd}
           today={today}
           step={ZOOMS[zoom].minor}
-          onMove={zoom === "all" ? moveGlobalView : setPageStart}
-          onResize={zoom === "all" ? (start, end) => setGlobalWindow({ start, end }) : undefined}
-          onReset={zoom === "all" && narrowed ? () => setGlobalWindow(null) : undefined}
+          onMove={zoom === "all" ? moveGlobalView : movePage}
+          onResize={(start, end) => {
+            if (zoom === "all") {
+              setGlobalWindow({ start, end });
+            } else {
+              setPageStart(start);
+              setCustomEnd(end);
+            }
+          }}
+          onReset={
+            zoom === "all"
+              ? narrowed
+                ? () => setGlobalWindow(null)
+                : undefined
+              : resized
+                ? () => setCustomEnd(null)
+                : undefined
+          }
+          resetLabel={zoom === "all" ? "Tout afficher" : `Revenir à : ${ZOOMS[zoom].label}`}
         />
       )}
 
@@ -475,7 +535,7 @@ function GanttView({ projects, prefs, filtered, printSummary, onOpen }: GanttVie
                   <button
                     type="button"
                     className="gantt__nav"
-                    onClick={() => setPageStart(shiftUnit(pageStart, pageUnit, -1))}
+                    onClick={() => shiftPage(-1)}
                     aria-label="Période précédente"
                   >
                     <ChevronLeft size={16} strokeWidth={1.75} aria-hidden="true" />
@@ -484,13 +544,17 @@ function GanttView({ projects, prefs, filtered, printSummary, onOpen }: GanttVie
                   <button
                     type="button"
                     className="gantt__nav"
-                    onClick={() => setPageStart(shiftUnit(pageStart, pageUnit, 1))}
+                    onClick={() => shiftPage(1)}
                     aria-label="Période suivante"
                   >
                     <ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" />
                   </button>
                   {!showsToday && (
-                    <button type="button" className="gantt__today-button" onClick={() => setPageStart(unitStart(today, pageUnit))}>
+                    <button type="button" className="gantt__today-button" onClick={() => {
+                        setPageStart(unitStart(today, pageUnit));
+                        setCustomEnd(null);
+                      }}
+                    >
                       Aujourd'hui
                     </button>
                   )}
