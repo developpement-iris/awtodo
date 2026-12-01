@@ -1,7 +1,6 @@
-import { ChevronLeft, ChevronRight, FileDown, RotateCcw } from "lucide-react";
+import { ChevronLeft, ChevronRight, FileDown } from "lucide-react";
 import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { Combobox } from "../../components/Combobox";
 import { PRIORITY_ORDER, PROJECT_PHASE_OPTIONS } from "../../lib/badges";
 import { categoryKey } from "../../lib/categoryKey";
 import type { Project } from "../../types/watodo";
@@ -27,24 +26,27 @@ import { ProjectsWorkload } from "./ProjectsWorkload";
 import { coverTone, memberName, phaseTones, parseIsoDate, projectProgress, teamLabel } from "./projectDisplay";
 import "./ProjectCover.css";
 import { projectStateLabel } from "./projectDisplay";
+import { GanttScrubber } from "./GanttScrubber";
+import { RoadmapCustomizePanel } from "./RoadmapCustomizePanel";
 import { RoadmapPrintView } from "./RoadmapPrintView";
+import {
+  contributors,
+  type FilterKey,
+  type GroupBy,
+  INDIVIDUAL_TEAM,
+  matchesFilters,
+  NONE,
+  readPrefs,
+  type RoadmapPrefs,
+  stateKey,
+  storePrefs,
+} from "./roadmapPrefs";
 
 const ZOOM_STORAGE_KEY = "awtodo:projects-gantt-zoom";
-const GROUP_STORAGE_KEY = "awtodo:projects-gantt-group";
 const START_FORMAT = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", year: "numeric" });
-const INDIVIDUAL_TEAM = "__individuel__";
-const NONE = "__aucun__";
+const RANGE_FORMAT = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short" });
 
-type GroupBy = "none" | "domain" | "service" | "team" | "phase";
 type View = "gantt" | "workload";
-
-const GROUP_OPTIONS: { value: GroupBy; label: string }[] = [
-  { value: "none", label: "Sans regroupement" },
-  { value: "domain", label: "Par domaine" },
-  { value: "service", label: "Par service" },
-  { value: "team", label: "Par groupe" },
-  { value: "phase", label: "Par état" },
-];
 
 const PRIORITY_LABELS: Record<string, string> = {
   basse: "Basse",
@@ -58,16 +60,14 @@ const PRIORITY_OPTIONS = [
   { value: NONE, label: "Non définie" },
 ];
 
-interface Filters {
-  domain: string;
-  service: string;
-  team: string;
-  phase: string;
-  priority: string;
-  person: string;
-}
-
-const EMPTY_FILTERS: Filters = { domain: "", service: "", team: "", phase: "", priority: "", person: "" };
+const FILTER_LABELS: Record<FilterKey, string> = {
+  states: "État",
+  priorities: "Priorité",
+  teams: "Groupe",
+  people: "Personnes",
+  domains: "Domaine",
+  services: "Service",
+};
 
 function readStored<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
   try {
@@ -85,31 +85,6 @@ function store(key: string, value: string) {
   } catch {
     // ignore — le choix ne persistera pas au rechargement.
   }
-}
-
-/** Personnes qui travaillent sur le projet : membres et chefs de projet, jamais les lecteurs. */
-function contributors(project: Project) {
-  return project.members.filter((membership) => membership.role !== "lecteur");
-}
-
-function matches(project: Project, filters: Filters): boolean {
-  if (filters.domain && categoryKey(project.domain) !== filters.domain) return false;
-  if (filters.service && !project.services.some((service) => categoryKey(service) === filters.service)) return false;
-  if (filters.team === INDIVIDUAL_TEAM ? project.team !== null : filters.team && project.team !== filters.team) {
-    return false;
-  }
-  if (filters.phase && phaseKey(project) !== filters.phase) return false;
-  if (filters.priority && (project.priority ?? NONE) !== filters.priority) return false;
-  if (filters.person && !contributors(project).some((membership) => membership.user.id === filters.person)) {
-    return false;
-  }
-  return true;
-}
-
-/** Clé de l'état d'un projet, `NONE` sans état. */
-function phaseKey(project: Project): string {
-  const label = projectStateLabel(project);
-  return label ? categoryKey(label) : NONE;
 }
 
 /** Rang d'affichage d'un état, dans l'ordre d'avancement. */
@@ -145,7 +120,7 @@ function groupItems(items: GanttItem[], groupBy: GroupBy): GanttGroup[] {
     } else if (groupBy === "team") {
       push(project.team ?? NONE, project.team_name ?? "Projets individuels", item);
     } else {
-      push(phaseKey(project), projectStateLabel(project) ?? "État non défini", item);
+      push(stateKey(project), projectStateLabel(project) ?? "État non défini", item);
     }
   }
   return [...groups.values()].sort((a, b) => {
@@ -169,66 +144,81 @@ interface ProjectsRoadmapProps {
  */
 export function ProjectsRoadmap({ projects, onOpen }: ProjectsRoadmapProps) {
   const [view, setView] = useState<View>("gantt");
-  const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
-  const [groupBy, setGroupBy] = useState<GroupBy>(() =>
-    readStored(GROUP_STORAGE_KEY, ["none", "domain", "service", "team", "phase"] as const, "none"),
+  const [prefs, setPrefs] = useState<RoadmapPrefs>(readPrefs);
+
+  function changePrefs(next: RoadmapPrefs) {
+    setPrefs(next);
+    storePrefs(next);
+  }
+
+  const active = useMemo(
+    () =>
+      projects
+        .filter((project) => project.status === "actif")
+        .sort((a, b) => a.name.localeCompare(b.name, "fr")),
+    [projects],
   );
+  const shown = useMemo(
+    () =>
+      active.filter(
+        (project) => !prefs.hiddenProjects.includes(project.id) && matchesFilters(project, prefs.filters),
+      ),
+    [active, prefs.filters, prefs.hiddenProjects],
+  );
+  const filtered = shown.length !== active.length;
 
-  const active = useMemo(() => projects.filter((project) => project.status === "actif"), [projects]);
-  const shown = useMemo(() => active.filter((project) => matches(project, filters)), [active, filters]);
-  const filtered = Object.values(filters).some(Boolean);
-
-  const options = useMemo(() => {
+  const options = useMemo((): Record<FilterKey, { value: string; label: string }[]> => {
     const teams = new Map<string, string>();
     const people = new Map<string, string>();
     for (const project of active) {
       if (project.team && project.team_name) teams.set(project.team, project.team_name);
       for (const membership of contributors(project)) people.set(membership.user.id, memberName(membership));
     }
-    const teamOptions = [...teams.entries()]
-      .map(([value, label]) => ({ value, label }))
-      .sort((a, b) => a.label.localeCompare(b.label, "fr"));
+    const sorted = (entries: Iterable<[string, string]>) =>
+      [...entries].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label, "fr"));
+    const teamOptions = sorted(teams.entries());
     if (active.some((project) => project.team === null)) {
       teamOptions.push({ value: INDIVIDUAL_TEAM, label: "Projets individuels" });
     }
+    const withNone = (list: { value: string; label: string }[], missing: boolean, label: string) =>
+      missing && list.length > 0 ? [...list, { value: NONE, label }] : list;
+    const usedPriorities = new Set<string>(active.map((project) => project.priority ?? NONE));
     return {
-      domains: distinctOptions(active.map((project) => project.domain)),
-      phases: [
+      states: [
         ...distinctOptions(active.map((project) => projectStateLabel(project) ?? "")).sort(
           (a, b) => phaseRank(a.label) - phaseRank(b.label) || a.label.localeCompare(b.label, "fr"),
         ),
         ...(active.some((project) => !projectStateLabel(project)) ? [{ value: NONE, label: "Non défini" }] : []),
       ],
-      services: distinctOptions(active.flatMap((project) => project.services)),
+      priorities: PRIORITY_OPTIONS.filter((option) => usedPriorities.has(option.value)),
       teams: teamOptions,
-      people: [...people.entries()]
-        .map(([value, label]) => ({ value, label }))
-        .sort((a, b) => a.label.localeCompare(b.label, "fr")),
+      people: sorted(people.entries()),
+      domains: withNone(
+        distinctOptions(active.map((project) => project.domain)),
+        active.some((project) => !project.domain),
+        "Sans domaine",
+      ),
+      services: withNone(
+        distinctOptions(active.flatMap((project) => project.services)),
+        active.some((project) => project.services.length === 0),
+        "Sans service",
+      ),
     };
   }, [active]);
 
-  // Rappel des filtres dans l'en-tête de l'export PDF.
-  const printSummary = useMemo(() => {
-    const label = (list: { value: string; label: string }[], value: string) =>
-      list.find((option) => option.value === value)?.label ?? value;
+  // Rappel des filtres, à l'écran et dans l'en-tête de l'export PDF.
+  const summary = useMemo(() => {
     const parts: string[] = [];
-    if (filters.domain) parts.push(`Domaine : ${label(options.domains, filters.domain)}`);
-    if (filters.service) parts.push(`Service : ${label(options.services, filters.service)}`);
-    if (filters.team) parts.push(`Groupe : ${label(options.teams, filters.team)}`);
-    if (filters.phase) parts.push(`État : ${label(options.phases, filters.phase)}`);
-    if (filters.priority) parts.push(`Priorité : ${label(PRIORITY_OPTIONS, filters.priority)}`);
-    if (filters.person) parts.push(`Personne : ${label(options.people, filters.person)}`);
+    for (const key of Object.keys(FILTER_LABELS) as FilterKey[]) {
+      const selected = prefs.filters[key];
+      if (selected.length === 0) continue;
+      const labels = selected.map((value) => options[key].find((option) => option.value === value)?.label ?? value);
+      parts.push(`${FILTER_LABELS[key]} : ${labels.join(", ")}`);
+    }
+    const hidden = prefs.hiddenProjects.filter((id) => active.some((project) => project.id === id)).length;
+    if (hidden > 0) parts.push(`${hidden} projet${hidden > 1 ? "s" : ""} masqué${hidden > 1 ? "s" : ""}`);
     return parts.join(" · ");
-  }, [filters, options]);
-
-  function setFilter(key: keyof Filters, value: string) {
-    setFilters((current) => ({ ...current, [key]: value }));
-  }
-
-  function changeGroup(value: GroupBy) {
-    setGroupBy(value);
-    store(GROUP_STORAGE_KEY, value);
-  }
+  }, [prefs.filters, prefs.hiddenProjects, options, active]);
 
   return (
     <section className="projects-roadmap" aria-labelledby="projects-roadmap-title">
@@ -237,7 +227,7 @@ export function ProjectsRoadmap({ projects, onOpen }: ProjectsRoadmapProps) {
           <h2 id="projects-roadmap-title">Feuille de route</h2>
           <p>
             {view === "gantt"
-              ? "Projets actifs et leurs phases, saisies dans l'onglet Administration de chaque projet."
+              ? "Projets actifs, leurs phases et leurs jalons, saisis dans l'onglet Planification de chaque projet."
               : "Projets en cours et demi-journées planifiées, par personne."}
           </p>
         </div>
@@ -263,80 +253,27 @@ export function ProjectsRoadmap({ projects, onOpen }: ProjectsRoadmapProps) {
         </div>
       </header>
 
-      <div className="roadmap-filters" role="group" aria-label="Filtrer la feuille de route">
-        <RoadmapFilter
-          label="Domaine"
-          all="Tous les domaines"
-          options={options.domains}
-          value={filters.domain}
-          onChange={(value) => setFilter("domain", value)}
+      <div className="roadmap-toolbar">
+        <RoadmapCustomizePanel
+          prefs={prefs}
+          onChange={changePrefs}
+          options={options}
+          projects={active}
+          ganttOptions={view === "gantt"}
         />
-        <RoadmapFilter
-          label="Service"
-          all="Tous les services"
-          options={options.services}
-          value={filters.service}
-          onChange={(value) => setFilter("service", value)}
-        />
-        <RoadmapFilter
-          label="Groupe"
-          all="Tous les groupes"
-          options={options.teams}
-          value={filters.team}
-          onChange={(value) => setFilter("team", value)}
-        />
-        <RoadmapFilter
-          label="État"
-          all="Toutes les phases"
-          options={options.phases}
-          value={filters.phase}
-          onChange={(value) => setFilter("phase", value)}
-        />
-        <RoadmapFilter
-          label="Priorité"
-          all="Toutes les priorités"
-          options={PRIORITY_OPTIONS}
-          value={filters.priority}
-          onChange={(value) => setFilter("priority", value)}
-        />
-        <RoadmapFilter
-          label="Personne"
-          all="Tout le monde"
-          options={options.people}
-          value={filters.person}
-          onChange={(value) => setFilter("person", value)}
-        />
-        {view === "gantt" && (
-          <label className="roadmap-filters__field">
-            <span>Regrouper</span>
-            <Combobox
-              options={GROUP_OPTIONS}
-              value={groupBy}
-              onChange={(value) => changeGroup(value as GroupBy)}
-              clearable={false}
-            />
-          </label>
-        )}
-        {filtered && (
-          <button type="button" className="roadmap-filters__reset" onClick={() => setFilters(EMPTY_FILTERS)}>
-            <RotateCcw size={13} strokeWidth={1.75} aria-hidden="true" />
-            Réinitialiser
-          </button>
-        )}
+        <p className="roadmap-toolbar__summary">
+          {summary
+            ? `${shown.length} projet${shown.length > 1 ? "s" : ""} sur ${active.length} · ${summary}`
+            : `Tous les projets actifs (${active.length}).`}
+        </p>
       </div>
 
       {view === "gantt" ? (
-        <GanttView
-          projects={shown}
-          groupBy={groupBy}
-          filtered={filtered}
-          printSummary={printSummary}
-          onOpen={onOpen}
-        />
+        <GanttView projects={shown} prefs={prefs} filtered={filtered} printSummary={summary} onOpen={onOpen} />
       ) : (
         <ProjectsWorkload
           projectIds={filtered ? shown.map((project) => project.id) : null}
-          personId={filters.person}
+          personIds={prefs.filters.people}
           projects={active}
           onOpen={onOpen}
         />
@@ -345,33 +282,17 @@ export function ProjectsRoadmap({ projects, onOpen }: ProjectsRoadmapProps) {
   );
 }
 
-interface RoadmapFilterProps {
-  label: string;
-  all: string;
-  options: { value: string; label: string }[];
-  value: string;
-  onChange: (value: string) => void;
-}
-
-function RoadmapFilter({ label, all, options, value, onChange }: RoadmapFilterProps) {
-  return (
-    <label className="roadmap-filters__field">
-      <span>{label}</span>
-      <Combobox options={[{ value: "", label: all }, ...options]} value={value} onChange={onChange} placeholder={all} />
-    </label>
-  );
-}
-
 interface GanttViewProps {
   projects: Project[];
-  groupBy: GroupBy;
+  prefs: RoadmapPrefs;
   filtered: boolean;
   /** Filtres actifs, rappelés dans l'en-tête de l'export PDF. */
   printSummary: string;
   onOpen: (project: Project) => void;
 }
 
-function GanttView({ projects, groupBy, filtered, printSummary, onOpen }: GanttViewProps) {
+function GanttView({ projects, prefs, filtered, printSummary, onOpen }: GanttViewProps) {
+  const { groupBy, compact, showPhases, showMilestones } = prefs;
   const today = useMemo(() => startOfDay(new Date()), []);
   const [zoom, setZoom] = useState<Zoom>(() => readStored(ZOOM_STORAGE_KEY, ZOOM_ORDER, "quarter"));
   // Début de la période consultée pour les échelles paginées (pas la vue globale).
@@ -403,6 +324,11 @@ function GanttView({ projects, groupBy, filtered, printSummary, onOpen }: GanttV
   const periodEnd = zoom === "all" ? range.end : shiftUnit(pageStart, pageUnit, 1);
   const totalDays = daysBetween(periodStart, periodEnd);
   const showsToday = today >= periodStart && today < periodEnd;
+  // La barre glissante peut décaler la période hors des bornes d'un mois, d'un trimestre…
+  const aligned = zoom === "all" || unitStart(pageStart, pageUnit).getTime() === pageStart.getTime();
+  const heading = aligned
+    ? periodLabel(periodStart, periodEnd, zoom)
+    : `${RANGE_FORMAT.format(periodStart)} – ${START_FORMAT.format(shiftUnit(periodEnd, "day", -1))}`;
 
   function changeZoom(next: Zoom) {
     // Reste autour d'aujourd'hui s'il est visible, sinon autour de la
@@ -442,14 +368,18 @@ function GanttView({ projects, groupBy, filtered, printSummary, onOpen }: GanttV
             <span className="gantt-legend__swatch gantt-legend__swatch--progress" />
             Avancement
           </li>
-          <li>
-            <span className="gantt-legend__swatch gantt-legend__swatch--phase" />
-            Phase
-          </li>
-          <li>
-            <span className="gantt-legend__swatch gantt-legend__swatch--current" />
-            Phase en cours
-          </li>
+          {showPhases && (
+            <>
+              <li>
+                <span className="gantt-legend__swatch gantt-legend__swatch--phase" />
+                Phase
+              </li>
+              <li>
+                <span className="gantt-legend__swatch gantt-legend__swatch--current" />
+                Phase en cours
+              </li>
+            </>
+          )}
           <li>
             <span className="gantt-legend__swatch gantt-legend__swatch--today" />
             Aujourd'hui
@@ -479,6 +409,8 @@ function GanttView({ projects, groupBy, filtered, printSummary, onOpen }: GanttV
             end={range.end}
             today={today}
             summary={printSummary}
+            showPhases={showPhases}
+            showMilestones={showMilestones}
             onDone={() => setPrinting(false)}
           />,
           document.body,
@@ -491,7 +423,7 @@ function GanttView({ projects, groupBy, filtered, printSummary, onOpen }: GanttV
             : "Aucun projet actif n'a d'échéance pour l'instant."}
         </p>
       ) : (
-        <div className="gantt">
+        <div className={`gantt${compact ? " gantt--compact" : ""}`}>
           <div className="gantt__row gantt__row--head">
             <div className="gantt__label gantt__label--head">Projet</div>
             <div className="gantt__scale">
@@ -513,7 +445,7 @@ function GanttView({ projects, groupBy, filtered, printSummary, onOpen }: GanttV
                   >
                     <ChevronLeft size={16} strokeWidth={1.75} aria-hidden="true" />
                   </button>
-                  <strong>{periodLabel(periodStart, periodEnd, zoom)}</strong>
+                  <strong>{heading}</strong>
                   <button
                     type="button"
                     className="gantt__nav"
@@ -575,6 +507,8 @@ function GanttView({ projects, groupBy, filtered, printSummary, onOpen }: GanttV
                     place={place}
                     percent={percent}
                     periodEnd={periodEnd}
+                    showPhases={showPhases}
+                    showMilestones={showMilestones}
                     onOpen={onOpen}
                   />
                 ))}
@@ -582,6 +516,18 @@ function GanttView({ projects, groupBy, filtered, printSummary, onOpen }: GanttV
             ))}
           </div>
         </div>
+      )}
+
+      {items.length > 0 && zoom !== "all" && (
+        <GanttScrubber
+          rangeStart={range.start}
+          rangeEnd={range.end}
+          periodStart={periodStart}
+          periodEnd={periodEnd}
+          today={today}
+          step={ZOOMS[zoom].minor}
+          onMove={setPageStart}
+        />
       )}
 
       {unplaced > 0 && (
@@ -599,12 +545,14 @@ interface GanttRowProps {
   place: (start: Date, endExclusive: Date | null) => { left: number; width: number; clipStart: boolean; clipEnd: boolean } | null;
   percent: (date: Date) => number;
   periodEnd: Date;
+  showPhases: boolean;
+  showMilestones: boolean;
   onOpen: (project: Project) => void;
 }
 
 const ENTRY_FORMAT = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short" });
 
-function GanttRow({ item, place, percent, periodEnd, onOpen }: GanttRowProps) {
+function GanttRow({ item, place, percent, periodEnd, showPhases, showMilestones, onOpen }: GanttRowProps) {
   const { project, start, end, late } = item;
   const progress = projectProgress(project);
   const startLabel = START_FORMAT.format(start);
@@ -616,12 +564,13 @@ function GanttRow({ item, place, percent, periodEnd, onOpen }: GanttRowProps) {
   const lifespan = place(start, endExclusive);
   // Hors période : un repère indique de quel côté se trouve le projet.
   const offscreen = lifespan ? null : start >= periodEnd ? "after" : "before";
-  const phases = project.phases;
+  // Phases masquées : le projet redevient une barre d'avancement.
+  const phases = showPhases ? project.phases : [];
   const currentPhaseId = project.current_phase?.id;
   const detailed = phases.length > 0;
   const tone = `project-cover--tone-${coverTone(project.id)}`;
   // Une couleur par phase, tirée de son nom (voir `phaseTones`).
-  const tones = phaseTones(project.phases.map((phase) => phase.name));
+  const tones = phaseTones(phases.map((phase) => phase.name));
 
   // Avancement placé sur toute la durée du projet, puis rapporté à la
   // portion visible (sinon une barre rognée mentirait).
@@ -706,7 +655,7 @@ function GanttRow({ item, place, percent, periodEnd, onOpen }: GanttRowProps) {
             </button>
           );
         })}
-        {project.milestones.map((milestone) => {
+        {(showMilestones ? project.milestones : []).map((milestone) => {
           const day = parseIsoDate(milestone.date);
           const position = place(startOfDay(day), new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1));
           if (!position) return null;

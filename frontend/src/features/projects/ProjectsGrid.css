@@ -1640,3 +1640,40 @@ button.gantt__label:hover strong {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* Barre « Personnaliser » de la feuille de route (session du 2026-12-01),
+   remplace la rangée de listes déroulantes. */
+.roadmap-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.roadmap-toolbar__summary {
+  flex: 1 1 240px;
+  min-width: 0;
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--color-text-muted);
+}
+
+/* Affichage compact : lignes resserrées, nom du projet seul. */
+.gantt--compact .gantt__row {
+  min-height: 30px;
+}
+
+.gantt--compact .gantt__label {
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+
+.gantt--compact .gantt__label .project-cover,
+.gantt--compact .gantt__label-copy small {
+  display: none;
+}
+
+.gantt--compact .gantt__bar,
+.gantt--compact .gantt__phase {
+  height: 16px;
+}

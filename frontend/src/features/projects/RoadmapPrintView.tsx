@@ -29,6 +29,8 @@ interface RoadmapPrintViewProps {
   today: Date;
   /** Filtres actifs, déjà mis en forme. */
   summary: string;
+  showPhases: boolean;
+  showMilestones: boolean;
   onDone: () => void;
 }
 
@@ -39,7 +41,16 @@ interface RoadmapPrintViewProps {
  * la hauteur des lignes s'adapte au nombre de projets. Monté le temps
  * d'imprimer.
  */
-export function RoadmapPrintView({ groups, start, end, today, summary, onDone }: RoadmapPrintViewProps) {
+export function RoadmapPrintView({
+  groups,
+  start,
+  end,
+  today,
+  summary,
+  showPhases,
+  showMilestones,
+  onDone,
+}: RoadmapPrintViewProps) {
   useEffect(() => {
     const root = document.documentElement;
     const previousTitle = document.title;
@@ -130,7 +141,14 @@ export function RoadmapPrintView({ groups, start, end, today, summary, onDone }:
             <div key={group.key}>
               {group.label && <div className="roadmap-print__group">{group.label}</div>}
               {group.items.map((item) => (
-                <PrintRow key={`${group.key}-${item.project.id}`} item={item} start={start} end={end} />
+                <PrintRow
+                  key={`${group.key}-${item.project.id}`}
+                  item={item}
+                  start={start}
+                  end={end}
+                  showPhases={showPhases}
+                  showMilestones={showMilestones}
+                />
               ))}
             </div>
           ))}
@@ -142,18 +160,24 @@ export function RoadmapPrintView({ groups, start, end, today, summary, onDone }:
           <span className="roadmap-print__swatch roadmap-print__swatch--bar" />
           Projet (avancement des tâches)
         </li>
-        <li>
-          <span className="roadmap-print__swatch roadmap-print__swatch--phase" />
-          Phase
-        </li>
-        <li>
-          <span className="roadmap-print__swatch roadmap-print__swatch--current" />
-          Phase en cours
-        </li>
-        <li>
-          <span className="roadmap-print__swatch roadmap-print__swatch--milestone" />
-          Jalon
-        </li>
+        {showPhases && (
+          <>
+            <li>
+              <span className="roadmap-print__swatch roadmap-print__swatch--phase" />
+              Phase
+            </li>
+            <li>
+              <span className="roadmap-print__swatch roadmap-print__swatch--current" />
+              Phase en cours
+            </li>
+          </>
+        )}
+        {showMilestones && (
+          <li>
+            <span className="roadmap-print__swatch roadmap-print__swatch--milestone" />
+            Jalon
+          </li>
+        )}
         <li>
           <span className="roadmap-print__swatch roadmap-print__swatch--late" />
           Échéance dépassée
@@ -167,16 +191,25 @@ export function RoadmapPrintView({ groups, start, end, today, summary, onDone }:
   );
 }
 
-function PrintRow({ item, start, end }: { item: GanttItem; start: Date; end: Date }) {
+interface PrintRowProps {
+  item: GanttItem;
+  start: Date;
+  end: Date;
+  showPhases: boolean;
+  showMilestones: boolean;
+}
+
+function PrintRow({ item, start, end, showPhases, showMilestones }: PrintRowProps) {
   const { project, late } = item;
   const progress = projectProgress(project);
   const endExclusive = item.end
     ? new Date(item.end.getFullYear(), item.end.getMonth(), item.end.getDate() + 1)
     : null;
   const lifespan = placeInPeriod(start, end, item.start, endExclusive);
-  const detailed = project.phases.length > 0;
+  const phases = showPhases ? project.phases : [];
+  const detailed = phases.length > 0;
   const tone = `project-cover--tone-${coverTone(project.id)}`;
-  const tones = phaseTones(project.phases.map((phase) => phase.name));
+  const tones = phaseTones(phases.map((phase) => phase.name));
   const currentPhaseId = project.current_phase?.id;
 
   return (
@@ -206,7 +239,7 @@ function PrintRow({ item, start, end }: { item: GanttItem; start: Date; end: Dat
             )}
           </span>
         )}
-        {project.phases.map((phase, index) => {
+        {phases.map((phase, index) => {
           const due = parseIsoDate(phase.due_date);
           const position = placeInPeriod(
             start,
@@ -226,7 +259,7 @@ function PrintRow({ item, start, end }: { item: GanttItem; start: Date; end: Dat
             </span>
           );
         })}
-        {project.milestones.map((milestone) => {
+        {(showMilestones ? project.milestones : []).map((milestone) => {
           const day = parseIsoDate(milestone.date);
           const position = placeInPeriod(start, end, startOfDay(day), new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1));
           if (!position) return null;

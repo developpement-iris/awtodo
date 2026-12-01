@@ -122,7 +122,7 @@ function minorLabel(date: Date, zoom: Zoom, narrow: boolean): string {
   return (narrow ? MONTH_NARROW : MONTH_SHORT).format(date);
 }
 
-function slice(periodStart: Date, periodEnd: Date, unit: Unit, label: (date: Date) => string): Segment[] {
+export function slice(periodStart: Date, periodEnd: Date, unit: Unit, label: (date: Date) => string): Segment[] {
   const total = daysBetween(periodStart, periodEnd);
   const segments: Segment[] = [];
   let cursor = unitStart(periodStart, unit);

@@ -87,8 +87,8 @@ function readHideEmpty(): boolean {
 interface ProjectsWorkloadProps {
   /** `null` = tous les projets ; sinon, ne compter que ceux-là (filtres de la feuille de route). */
   projectIds: string[] | null;
-  /** Filtre « Personne » de la feuille de route. */
-  personId: string;
+  /** Filtre « Personnes » de la feuille de route, vide = tout le monde. */
+  personIds: string[];
   projects: Project[];
   onOpen: (project: Project) => void;
 }
@@ -101,7 +101,7 @@ interface ProjectsWorkloadProps {
  * chef de projet celle des membres de ses projets, un admin d'organisation
  * tout le monde (règle portée par le serveur).
  */
-export function ProjectsWorkload({ projectIds, personId, projects, onOpen }: ProjectsWorkloadProps) {
+export function ProjectsWorkload({ projectIds, personIds, projects, onOpen }: ProjectsWorkloadProps) {
   const [granularity, setGranularity] = useState<WorkloadGranularity>("month");
   const [anchor, setAnchor] = useState(() => firstOfMonth(new Date()));
   const [data, setData] = useState<Workload | null>(null);
@@ -152,11 +152,11 @@ export function ProjectsWorkload({ projectIds, personId, projects, onOpen }: Pro
   const rows = useMemo(() => {
     if (!data) return [];
     return data.people.filter((row) => {
-      if (personId && row.user.id !== personId) return false;
+      if (personIds.length > 0 && !personIds.includes(row.user.id)) return false;
       if (!hideEmpty) return true;
       return Object.values(row.periods).some((cell) => cell.half_days > 0 || cell.projects_count > 0);
     });
-  }, [data, personId, hideEmpty]);
+  }, [data, personIds, hideEmpty]);
 
   const projectsById = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects]);
   const selectedRow = selected && data ? data.people.find((row) => row.user.id === selected.userId) : undefined;

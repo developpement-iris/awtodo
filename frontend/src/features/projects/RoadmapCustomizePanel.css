@@ -1,0 +1,137 @@
+/* Panneau « Personnaliser » de la feuille de route (session du 2026-12-01). */
+
+.roadmap-customize__trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 34px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.roadmap-customize__trigger:hover,
+.roadmap-customize__trigger.is-open {
+  border-color: var(--color-accent);
+}
+
+.roadmap-customize__count {
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--color-accent);
+  color: var(--color-accent-contrast);
+  font-size: 11.5px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.roadmap-customize {
+  z-index: 60;
+  width: 380px;
+  overflow-y: auto;
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-overlay);
+}
+
+.roadmap-customize__section + .roadmap-customize__section,
+.roadmap-customize__heading {
+  margin-top: var(--space-3);
+}
+
+.roadmap-customize__title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.roadmap-customize__title h4,
+.roadmap-customize__heading {
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+.roadmap-customize__heading {
+  color: var(--color-text);
+}
+
+.roadmap-customize__heading span {
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.roadmap-customize__section--sub .roadmap-customize__title h4 {
+  font-size: 11px;
+}
+
+.roadmap-customize__title button {
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--color-accent);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.roadmap-customize__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.roadmap-chip {
+  max-width: 100%;
+  padding: 4px 11px;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.roadmap-chip:hover {
+  border-color: var(--color-accent);
+}
+
+.roadmap-chip.is-active {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-accent-contrast);
+  font-weight: 600;
+}
+
+/* Projet décoché : barré et estompé. */
+.roadmap-chip.is-muted {
+  color: var(--color-text-muted);
+  text-decoration: line-through;
+  opacity: 0.7;
+}
+
+@media (max-width: 520px) {
+  .roadmap-customize {
+    width: calc(100vw - 16px);
+  }
+}
