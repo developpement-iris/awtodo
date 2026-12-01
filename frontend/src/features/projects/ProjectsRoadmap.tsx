@@ -1,36 +1,42 @@
-import { ChevronLeft, ChevronRight, RotateCcw } from "lucide-react";
+import { ChevronLeft, ChevronRight, FileDown, RotateCcw } from "lucide-react";
 import { useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { Combobox } from "../../components/Combobox";
 import { PRIORITY_ORDER, PROJECT_PHASE_OPTIONS } from "../../lib/badges";
 import { categoryKey } from "../../lib/categoryKey";
 import type { Project } from "../../types/watodo";
+import {
+  buildSegments,
+  buildYearSegments,
+  daysBetween,
+  type GanttGroup,
+  type GanttItem,
+  globalRange,
+  periodLabel,
+  placeInPeriod,
+  shiftUnit,
+  startOfDay,
+  type Unit,
+  unitStart,
+  type Zoom,
+  ZOOM_ORDER,
+  ZOOMS,
+} from "./ganttTime";
 import { ProjectCover } from "./ProjectCover";
 import { ProjectsWorkload } from "./ProjectsWorkload";
 import { coverTone, memberName, phaseTones, parseIsoDate, projectProgress, teamLabel } from "./projectDisplay";
 import "./ProjectCover.css";
 import { projectPhaseLabel } from "./projectDisplay";
+import { RoadmapPrintView } from "./RoadmapPrintView";
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 const ZOOM_STORAGE_KEY = "awtodo:projects-gantt-zoom";
 const GROUP_STORAGE_KEY = "awtodo:projects-gantt-group";
 const START_FORMAT = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", year: "numeric" });
 const INDIVIDUAL_TEAM = "__individuel__";
 const NONE = "__aucun__";
 
-type Unit = "day" | "week" | "month" | "quarter" | "year";
-type Zoom = "week" | "month" | "quarter" | "year";
 type GroupBy = "none" | "domain" | "service" | "team" | "phase";
 type View = "gantt" | "workload";
-
-// Chaque échelle affiche UNE période qui occupe toute la largeur du
-// diagramme (on navigue de période en période), découpée en graduations.
-const ZOOMS: Record<Zoom, { label: string; minor: Unit }> = {
-  week: { label: "Semaine", minor: "day" },
-  month: { label: "Mois", minor: "day" },
-  quarter: { label: "Trimestre", minor: "week" },
-  year: { label: "Année", minor: "month" },
-};
-const ZOOM_ORDER: Zoom[] = ["week", "month", "quarter", "year"];
 
 const GROUP_OPTIONS: { value: GroupBy; label: string }[] = [
   { value: "none", label: "Sans regroupement" },
@@ -47,6 +53,11 @@ const PRIORITY_LABELS: Record<string, string> = {
   critique: "Critique",
 };
 
+const PRIORITY_OPTIONS = [
+  ...[...PRIORITY_ORDER].reverse().map((value) => ({ value, label: PRIORITY_LABELS[value] })),
+  { value: NONE, label: "Non définie" },
+];
+
 interface Filters {
   domain: string;
   service: string;
@@ -57,116 +68,6 @@ interface Filters {
 }
 
 const EMPTY_FILTERS: Filters = { domain: "", service: "", team: "", phase: "", priority: "", person: "" };
-
-interface GanttItem {
-  project: Project;
-  start: Date;
-  /** `null` : projet déjà en production, barre ouverte vers la droite. */
-  end: Date | null;
-  late: boolean;
-}
-
-interface Segment {
-  key: string;
-  label: string;
-  /** Position et largeur en % de la période affichée. */
-  offset: number;
-  width: number;
-  weekend?: boolean;
-}
-
-function startOfDay(date: Date): Date {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
-}
-
-function daysBetween(a: Date, b: Date): number {
-  return Math.round((startOfDay(b).getTime() - startOfDay(a).getTime()) / DAY_MS);
-}
-
-function unitStart(date: Date, unit: Unit): Date {
-  const d = startOfDay(date);
-  switch (unit) {
-    case "day":
-      return d;
-    case "week": {
-      const weekday = d.getDay();
-      d.setDate(d.getDate() - (weekday === 0 ? 6 : weekday - 1));
-      return d;
-    }
-    case "month":
-      return new Date(d.getFullYear(), d.getMonth(), 1);
-    case "quarter":
-      return new Date(d.getFullYear(), Math.floor(d.getMonth() / 3) * 3, 1);
-    case "year":
-      return new Date(d.getFullYear(), 0, 1);
-  }
-}
-
-function shiftUnit(date: Date, unit: Unit, step: number): Date {
-  const d = new Date(date);
-  if (unit === "day") d.setDate(d.getDate() + step);
-  else if (unit === "week") d.setDate(d.getDate() + 7 * step);
-  else if (unit === "month") d.setMonth(d.getMonth() + step);
-  else if (unit === "quarter") d.setMonth(d.getMonth() + 3 * step);
-  else d.setFullYear(d.getFullYear() + step);
-  return d;
-}
-
-function isoWeek(date: Date): number {
-  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
-  d.setUTCDate(d.getUTCDate() + 4 - (d.getUTCDay() || 7));
-  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
-  return Math.ceil(((d.getTime() - yearStart.getTime()) / DAY_MS + 1) / 7);
-}
-
-const MONTH_LONG = new Intl.DateTimeFormat("fr-FR", { month: "long", year: "numeric" });
-const MONTH_SHORT = new Intl.DateTimeFormat("fr-FR", { month: "short" });
-const WEEKDAY_SHORT = new Intl.DateTimeFormat("fr-FR", { weekday: "short" });
-const DAY_MONTH = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short" });
-
-function periodLabel(start: Date, zoom: Zoom): string {
-  switch (zoom) {
-    case "week": {
-      const end = shiftUnit(start, "day", 6);
-      return `Semaine ${isoWeek(start)} · ${DAY_MONTH.format(start)} – ${DAY_MONTH.format(end)} ${end.getFullYear()}`;
-    }
-    case "month":
-      return MONTH_LONG.format(start);
-    case "quarter":
-      return `T${Math.floor(start.getMonth() / 3) + 1} ${start.getFullYear()}`;
-    case "year":
-      return String(start.getFullYear());
-  }
-}
-
-function minorLabel(date: Date, zoom: Zoom): string {
-  if (zoom === "week") return `${WEEKDAY_SHORT.format(date)} ${date.getDate()}`;
-  if (zoom === "month") return String(date.getDate());
-  if (zoom === "quarter") return `S${isoWeek(date)}`;
-  return MONTH_SHORT.format(date);
-}
-
-function buildSegments(periodStart: Date, periodEnd: Date, zoom: Zoom): Segment[] {
-  const unit = ZOOMS[zoom].minor;
-  const total = daysBetween(periodStart, periodEnd);
-  const segments: Segment[] = [];
-  let cursor = unitStart(periodStart, unit);
-  while (cursor < periodEnd) {
-    const next = shiftUnit(cursor, unit, 1);
-    // Une semaine peut chevaucher le début/la fin du trimestre : rognée.
-    const from = cursor < periodStart ? periodStart : cursor;
-    const to = next > periodEnd ? periodEnd : next;
-    segments.push({
-      key: cursor.toISOString(),
-      label: minorLabel(cursor, zoom),
-      offset: (daysBetween(periodStart, from) / total) * 100,
-      width: (daysBetween(from, to) / total) * 100,
-      weekend: unit === "day" && (cursor.getDay() === 0 || cursor.getDay() === 6),
-    });
-    cursor = next;
-  }
-  return segments;
-}
 
 function readStored<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
   try {
@@ -226,15 +127,9 @@ function distinctOptions(values: string[]): { value: string; label: string }[] {
     .sort((a, b) => a.label.localeCompare(b.label, "fr"));
 }
 
-interface Group {
-  key: string;
-  label: string;
-  items: GanttItem[];
-}
-
-function groupItems(items: GanttItem[], groupBy: GroupBy): Group[] {
+function groupItems(items: GanttItem[], groupBy: GroupBy): GanttGroup[] {
   if (groupBy === "none") return [{ key: "all", label: "", items }];
-  const groups = new Map<string, Group>();
+  const groups = new Map<string, GanttGroup>();
   const push = (key: string, label: string, item: GanttItem) => {
     if (!groups.has(key)) groups.set(key, { key, label, items: [] });
     groups.get(key)!.items.push(item);
@@ -312,6 +207,20 @@ export function ProjectsRoadmap({ projects, onOpen }: ProjectsRoadmapProps) {
     };
   }, [active]);
 
+  // Rappel des filtres dans l'en-tête de l'export PDF.
+  const printSummary = useMemo(() => {
+    const label = (list: { value: string; label: string }[], value: string) =>
+      list.find((option) => option.value === value)?.label ?? value;
+    const parts: string[] = [];
+    if (filters.domain) parts.push(`Domaine : ${label(options.domains, filters.domain)}`);
+    if (filters.service) parts.push(`Service : ${label(options.services, filters.service)}`);
+    if (filters.team) parts.push(`Groupe : ${label(options.teams, filters.team)}`);
+    if (filters.phase) parts.push(`Phase : ${label(options.phases, filters.phase)}`);
+    if (filters.priority) parts.push(`Priorité : ${label(PRIORITY_OPTIONS, filters.priority)}`);
+    if (filters.person) parts.push(`Personne : ${label(options.people, filters.person)}`);
+    return parts.join(" · ");
+  }, [filters, options]);
+
   function setFilter(key: keyof Filters, value: string) {
     setFilters((current) => ({ ...current, [key]: value }));
   }
@@ -386,10 +295,7 @@ export function ProjectsRoadmap({ projects, onOpen }: ProjectsRoadmapProps) {
         <RoadmapFilter
           label="Priorité"
           all="Toutes les priorités"
-          options={[
-            ...[...PRIORITY_ORDER].reverse().map((value) => ({ value, label: PRIORITY_LABELS[value] })),
-            { value: NONE, label: "Non définie" },
-          ]}
+          options={PRIORITY_OPTIONS}
           value={filters.priority}
           onChange={(value) => setFilter("priority", value)}
         />
@@ -420,7 +326,13 @@ export function ProjectsRoadmap({ projects, onOpen }: ProjectsRoadmapProps) {
       </div>
 
       {view === "gantt" ? (
-        <GanttView projects={shown} groupBy={groupBy} filtered={filtered} onOpen={onOpen} />
+        <GanttView
+          projects={shown}
+          groupBy={groupBy}
+          filtered={filtered}
+          printSummary={printSummary}
+          onOpen={onOpen}
+        />
       ) : (
         <ProjectsWorkload
           projectIds={filtered ? shown.map((project) => project.id) : null}
@@ -454,23 +366,17 @@ interface GanttViewProps {
   projects: Project[];
   groupBy: GroupBy;
   filtered: boolean;
+  /** Filtres actifs, rappelés dans l'en-tête de l'export PDF. */
+  printSummary: string;
   onOpen: (project: Project) => void;
 }
 
-function GanttView({ projects, groupBy, filtered, onOpen }: GanttViewProps) {
+function GanttView({ projects, groupBy, filtered, printSummary, onOpen }: GanttViewProps) {
   const today = useMemo(() => startOfDay(new Date()), []);
   const [zoom, setZoom] = useState<Zoom>(() => readStored(ZOOM_STORAGE_KEY, ZOOM_ORDER, "quarter"));
-  const [periodStart, setPeriodStart] = useState(() => unitStart(today, zoom));
-  const periodEnd = shiftUnit(periodStart, zoom, 1);
-  const totalDays = daysBetween(periodStart, periodEnd);
-  const showsToday = today >= periodStart && today < periodEnd;
-  function changeZoom(next: Zoom) {
-    // Reste autour d'aujourd'hui s'il est visible, sinon autour de la
-    // période actuellement consultée.
-    setPeriodStart(unitStart(showsToday ? today : periodStart, next));
-    setZoom(next);
-    store(ZOOM_STORAGE_KEY, next);
-  }
+  // Début de la période consultée pour les échelles paginées (pas la vue globale).
+  const [pageStart, setPageStart] = useState(() => unitStart(today, zoom === "all" ? "quarter" : zoom));
+  const [printing, setPrinting] = useState(false);
 
   const { items, unplaced } = useMemo(() => {
     const placed: GanttItem[] = [];
@@ -491,20 +397,29 @@ function GanttView({ projects, groupBy, filtered, onOpen }: GanttViewProps) {
     return { items: placed, unplaced: projects.length - placed.length };
   }, [projects, today]);
 
+  const range = useMemo(() => globalRange(items, today), [items, today]);
+  const pageUnit: Unit = zoom === "all" ? "quarter" : zoom;
+  const periodStart = zoom === "all" ? range.start : pageStart;
+  const periodEnd = zoom === "all" ? range.end : shiftUnit(pageStart, pageUnit, 1);
+  const totalDays = daysBetween(periodStart, periodEnd);
+  const showsToday = today >= periodStart && today < periodEnd;
+
+  function changeZoom(next: Zoom) {
+    // Reste autour d'aujourd'hui s'il est visible, sinon autour de la
+    // période actuellement consultée.
+    if (next !== "all") setPageStart(unitStart(showsToday ? today : periodStart, next));
+    setZoom(next);
+    store(ZOOM_STORAGE_KEY, next);
+  }
+
   const groups = useMemo(() => groupItems(items, groupBy), [items, groupBy]);
   const segments = useMemo(() => buildSegments(periodStart, periodEnd, zoom), [periodStart, periodEnd, zoom]);
+  const years = useMemo(
+    () => (zoom === "all" ? buildYearSegments(periodStart, periodEnd) : []),
+    [periodStart, periodEnd, zoom],
+  );
   const percent = (date: Date) => (daysBetween(periodStart, date) / totalDays) * 100;
-
-  /** Position d'un intervalle [start, endExclusive[ rogné à la période, ou `null` s'il est hors période. */
-  function place(start: Date, endExclusive: Date | null) {
-    if (endExclusive !== null && endExclusive <= periodStart) return null;
-    if (start >= periodEnd) return null;
-    const clipStart = start < periodStart;
-    const clipEnd = endExclusive === null || endExclusive > periodEnd;
-    const left = clipStart ? 0 : percent(start);
-    const right = clipEnd ? 100 : percent(endExclusive!);
-    return { left, width: right - left, clipStart, clipEnd };
-  }
+  const place = (start: Date, endExclusive: Date | null) => placeInPeriod(periodStart, periodEnd, start, endExclusive);
 
   return (
     <>
@@ -544,7 +459,30 @@ function GanttView({ projects, groupBy, filtered, onOpen }: GanttViewProps) {
             En retard
           </li>
         </ul>
+        <button
+          type="button"
+          className="roadmap-export"
+          onClick={() => setPrinting(true)}
+          disabled={items.length === 0 || printing}
+          title="Vue globale de la feuille de route, filtres appliqués, sur une page"
+        >
+          <FileDown size={15} strokeWidth={1.75} aria-hidden="true" />
+          Exporter en PDF
+        </button>
       </div>
+
+      {printing &&
+        createPortal(
+          <RoadmapPrintView
+            groups={groups}
+            start={range.start}
+            end={range.end}
+            today={today}
+            summary={printSummary}
+            onDone={() => setPrinting(false)}
+          />,
+          document.body,
+        )}
 
       {items.length === 0 ? (
         <p className="projects-roadmap__empty">
@@ -557,30 +495,40 @@ function GanttView({ projects, groupBy, filtered, onOpen }: GanttViewProps) {
           <div className="gantt__row gantt__row--head">
             <div className="gantt__label gantt__label--head">Projet</div>
             <div className="gantt__scale">
-              <div className="gantt__period">
-                <button
-                  type="button"
-                  className="gantt__nav"
-                  onClick={() => setPeriodStart(shiftUnit(periodStart, zoom, -1))}
-                  aria-label="Période précédente"
-                >
-                  <ChevronLeft size={16} strokeWidth={1.75} aria-hidden="true" />
-                </button>
-                <strong>{periodLabel(periodStart, zoom)}</strong>
-                <button
-                  type="button"
-                  className="gantt__nav"
-                  onClick={() => setPeriodStart(shiftUnit(periodStart, zoom, 1))}
-                  aria-label="Période suivante"
-                >
-                  <ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" />
-                </button>
-                {!showsToday && (
-                  <button type="button" className="gantt__today-button" onClick={() => setPeriodStart(unitStart(today, zoom))}>
-                    Aujourd'hui
+              {zoom === "all" ? (
+                <div className="gantt__period gantt__period--years">
+                  {years.map((segment) => (
+                    <span key={segment.key} style={{ left: `${segment.offset}%`, width: `${segment.width}%` }}>
+                      {segment.label}
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <div className="gantt__period">
+                  <button
+                    type="button"
+                    className="gantt__nav"
+                    onClick={() => setPageStart(shiftUnit(pageStart, pageUnit, -1))}
+                    aria-label="Période précédente"
+                  >
+                    <ChevronLeft size={16} strokeWidth={1.75} aria-hidden="true" />
                   </button>
-                )}
-              </div>
+                  <strong>{periodLabel(periodStart, periodEnd, zoom)}</strong>
+                  <button
+                    type="button"
+                    className="gantt__nav"
+                    onClick={() => setPageStart(shiftUnit(pageStart, pageUnit, 1))}
+                    aria-label="Période suivante"
+                  >
+                    <ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                  {!showsToday && (
+                    <button type="button" className="gantt__today-button" onClick={() => setPageStart(unitStart(today, pageUnit))}>
+                      Aujourd'hui
+                    </button>
+                  )}
+                </div>
+              )}
               <div className="gantt__ticks">
                 {segments.map((segment) => (
                   <span

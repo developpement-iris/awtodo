@@ -1,0 +1,335 @@
+/* Export PDF de la feuille de route : seul ce conteneur s'imprime, sur une
+ * page A4 paysage nommée (n'affecte pas les autres impressions de l'app). */
+@media screen {
+  .roadmap-print {
+    display: none;
+  }
+}
+
+@media print {
+  @page roadmap {
+    size: A4 landscape;
+    margin: 8mm;
+  }
+
+  body.is-printing-roadmap > *:not(.roadmap-print) {
+    display: none !important;
+  }
+
+  body.is-printing-roadmap {
+    background: #ffffff !important;
+  }
+
+  .roadmap-print {
+    --roadmap-label: 62mm;
+    --roadmap-line: #d9d4d2;
+    --roadmap-muted: #5f5a58;
+    page: roadmap;
+    display: block;
+    color: #1d1b1a;
+    font-family: var(--font-sans);
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  .roadmap-print__header {
+    margin-bottom: 3mm;
+    padding-bottom: 2mm;
+    border-bottom: 0.6mm solid var(--color-accent);
+  }
+
+  .roadmap-print__header h1 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 15pt;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+
+  .roadmap-print__header p {
+    margin: 0.8mm 0 0;
+    font-size: 8pt;
+    color: var(--roadmap-muted);
+  }
+
+  .roadmap-print__chart {
+    border: 0.25mm solid var(--roadmap-line);
+  }
+
+  .roadmap-print__scale,
+  .roadmap-print__row {
+    display: flex;
+    border-bottom: 0.2mm solid var(--roadmap-line);
+  }
+
+  .roadmap-print__scale {
+    height: 4.5mm;
+    background: #f6f3f2;
+  }
+
+  .roadmap-print__label {
+    flex: none;
+    width: var(--roadmap-label);
+    display: flex;
+    align-items: center;
+    gap: 1.5mm;
+    min-width: 0;
+    padding: 0 2mm;
+    border-right: 0.2mm solid var(--roadmap-line);
+    overflow: hidden;
+    white-space: nowrap;
+    font-size: 7pt;
+    font-weight: 600;
+    color: var(--roadmap-muted);
+  }
+
+  .roadmap-print__years,
+  .roadmap-print__months,
+  .roadmap-print__track {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .roadmap-print__years span,
+  .roadmap-print__months span {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    border-left: 0.2mm solid var(--roadmap-line);
+    white-space: nowrap;
+    font-size: 6.5pt;
+    color: var(--roadmap-muted);
+    text-transform: capitalize;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .roadmap-print__years span {
+    font-size: 7.5pt;
+    font-weight: 700;
+    color: #1d1b1a;
+  }
+
+  .roadmap-print__years span:first-child,
+  .roadmap-print__months span:first-child {
+    border-left: none;
+  }
+
+  .roadmap-print__body {
+    position: relative;
+  }
+
+  .roadmap-print__grid {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: var(--roadmap-label);
+    right: 0;
+    z-index: 0;
+  }
+
+  .roadmap-print__grid > span {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    border-left: 0.15mm solid var(--roadmap-line);
+  }
+
+  .roadmap-print__grid > span:first-child {
+    border-left: none;
+  }
+
+  .roadmap-print__grid > span.is-year-start {
+    border-left: 0.3mm solid #b9b2af;
+  }
+
+  .roadmap-print__grid > .roadmap-print__today {
+    z-index: 2;
+    border-left: 0.5mm solid var(--color-accent);
+  }
+
+  .roadmap-print__today em {
+    position: absolute;
+    bottom: -3.6mm;
+    left: 0;
+    transform: translateX(-50%);
+    padding: 0 0.8mm;
+    background: #ffffff;
+    font-size: 5.5pt;
+    font-style: normal;
+    font-weight: 600;
+    color: var(--color-accent);
+    white-space: nowrap;
+  }
+
+  .roadmap-print__row {
+    position: relative;
+    z-index: 1;
+    height: var(--roadmap-row);
+    break-inside: avoid;
+  }
+
+  .roadmap-print__row .roadmap-print__label {
+    background: #ffffff;
+    font-size: calc(var(--roadmap-row) * 0.4);
+    font-weight: 400;
+    color: #1d1b1a;
+  }
+
+  .roadmap-print__label strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-weight: 600;
+  }
+
+  .roadmap-print__label small {
+    flex: none;
+    font-size: 0.85em;
+    color: var(--roadmap-muted);
+  }
+
+  .roadmap-print__group {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    height: var(--roadmap-row);
+    padding: 0 2mm;
+    border-bottom: 0.2mm solid var(--roadmap-line);
+    background: #efeae8;
+    font-size: calc(var(--roadmap-row) * 0.36);
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--roadmap-muted);
+  }
+
+  .roadmap-print__bar,
+  .roadmap-print__phase {
+    position: absolute;
+    top: 50%;
+    height: calc(var(--roadmap-row) * 0.62);
+    transform: translateY(-50%);
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    border: 0.2mm solid var(--cover-ink);
+    background: var(--cover-bg);
+    color: var(--cover-ink);
+  }
+
+  .roadmap-print__bar {
+    border-radius: 999px;
+  }
+
+  .roadmap-print__bar--open {
+    -webkit-mask-image: linear-gradient(90deg, #000 75%, transparent);
+    mask-image: linear-gradient(90deg, #000 75%, transparent);
+  }
+
+  .roadmap-print__bar--late {
+    border: 0.4mm solid #b3261e;
+  }
+
+  .roadmap-print__bar-progress {
+    position: absolute;
+    inset: 0 auto 0 0;
+    background: var(--cover-ink);
+    opacity: 0.35;
+  }
+
+  .roadmap-print__bar-label {
+    position: relative;
+    padding: 0 1mm;
+    font-family: var(--font-mono);
+    font-size: calc(var(--roadmap-row) * 0.32);
+  }
+
+  .roadmap-print__lifespan {
+    position: absolute;
+    top: 50%;
+    height: 0.6mm;
+    transform: translateY(-50%);
+    border-radius: 999px;
+    background: var(--cover-ink);
+    opacity: 0.45;
+  }
+
+  .roadmap-print__lifespan.roadmap-print__bar--late {
+    border: none;
+    background: #b3261e;
+    opacity: 0.6;
+  }
+
+  .roadmap-print__phase {
+    z-index: 1;
+    padding: 0 0.8mm;
+    border-radius: 0.8mm;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-size: calc(var(--roadmap-row) * 0.32);
+    font-weight: 600;
+  }
+
+  .roadmap-print__phase--current {
+    border-width: 0.45mm;
+    font-weight: 700;
+  }
+
+  .roadmap-print__legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5mm;
+    margin: 5mm 0 0;
+    padding: 0;
+    list-style: none;
+    font-size: 7pt;
+    color: var(--roadmap-muted);
+  }
+
+  .roadmap-print__legend li {
+    display: inline-flex;
+    align-items: center;
+    gap: 1.5mm;
+  }
+
+  .roadmap-print__swatch {
+    display: inline-block;
+    width: 6mm;
+    height: 2.4mm;
+    border: 0.2mm solid var(--roadmap-muted);
+    background: #f1eceb;
+  }
+
+  .roadmap-print__swatch--bar {
+    border-radius: 999px;
+    background: linear-gradient(90deg, #c9c1be 55%, #f1eceb 55%);
+  }
+
+  .roadmap-print__swatch--phase {
+    border-radius: 0.6mm;
+  }
+
+  .roadmap-print__swatch--current {
+    border-width: 0.45mm;
+    border-color: #1d1b1a;
+    border-radius: 0.6mm;
+  }
+
+  .roadmap-print__swatch--late {
+    border: 0.4mm solid #b3261e;
+    border-radius: 999px;
+  }
+
+  .roadmap-print__swatch--today {
+    width: 0;
+    height: 3.5mm;
+    border: none;
+    border-left: 0.5mm solid var(--color-accent);
+    background: none;
+  }
+}
