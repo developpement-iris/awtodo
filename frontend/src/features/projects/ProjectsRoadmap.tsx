@@ -298,6 +298,8 @@ function GanttView({ projects, prefs, filtered, printSummary, onOpen }: GanttVie
   // Début de la période consultée pour les échelles paginées (pas la vue globale).
   const [pageStart, setPageStart] = useState(() => unitStart(today, zoom === "all" ? "quarter" : zoom));
   const [printing, setPrinting] = useState(false);
+  // Vue globale réduite à l'aide de la barre glissante, `null` = toute l'étendue.
+  const [globalWindow, setGlobalWindow] = useState<{ start: Date; end: Date } | null>(null);
 
   const { items, unplaced } = useMemo(() => {
     const placed: GanttItem[] = [];
@@ -320,8 +322,27 @@ function GanttView({ projects, prefs, filtered, printSummary, onOpen }: GanttVie
 
   const range = useMemo(() => globalRange(items, today), [items, today]);
   const pageUnit: Unit = zoom === "all" ? "quarter" : zoom;
-  const periodStart = zoom === "all" ? range.start : pageStart;
-  const periodEnd = zoom === "all" ? range.end : shiftUnit(pageStart, pageUnit, 1);
+  // La fenêtre choisie reste dans l'étendue, qui change avec les filtres.
+  const globalView = useMemo(() => {
+    if (!globalWindow) return range;
+    const start = globalWindow.start > range.start ? globalWindow.start : range.start;
+    const end = globalWindow.end < range.end ? globalWindow.end : range.end;
+    return start < end ? { start, end } : range;
+  }, [globalWindow, range]);
+  const narrowed = globalView.start > range.start || globalView.end < range.end;
+  const periodStart = zoom === "all" ? globalView.start : pageStart;
+  const periodEnd = zoom === "all" ? globalView.end : shiftUnit(pageStart, pageUnit, 1);
+
+  function moveGlobalView(start: Date) {
+    const months =
+      (globalView.end.getFullYear() - globalView.start.getFullYear()) * 12 +
+      globalView.end.getMonth() -
+      globalView.start.getMonth();
+    const end = shiftUnit(start, "month", months);
+    // Ne pas déborder de l'étendue, sinon la fenêtre rétrécirait.
+    if (end > range.end) setGlobalWindow({ start: shiftUnit(range.end, "month", -months), end: range.end });
+    else setGlobalWindow({ start, end });
+  }
   const totalDays = daysBetween(periodStart, periodEnd);
   const showsToday = today >= periodStart && today < periodEnd;
   // La barre glissante peut décaler la période hors des bornes d'un mois, d'un trimestre…
@@ -401,7 +422,7 @@ function GanttView({ projects, prefs, filtered, printSummary, onOpen }: GanttVie
         </button>
       </div>
 
-      {items.length > 0 && zoom !== "all" && (
+      {items.length > 0 && (
         <GanttScrubber
           rangeStart={range.start}
           rangeEnd={range.end}
@@ -409,7 +430,9 @@ function GanttView({ projects, prefs, filtered, printSummary, onOpen }: GanttVie
           periodEnd={periodEnd}
           today={today}
           step={ZOOMS[zoom].minor}
-          onMove={setPageStart}
+          onMove={zoom === "all" ? moveGlobalView : setPageStart}
+          onResize={zoom === "all" ? (start, end) => setGlobalWindow({ start, end }) : undefined}
+          onReset={zoom === "all" && narrowed ? () => setGlobalWindow(null) : undefined}
         />
       )}
 
@@ -417,8 +440,8 @@ function GanttView({ projects, prefs, filtered, printSummary, onOpen }: GanttVie
         createPortal(
           <RoadmapPrintView
             groups={groups}
-            start={range.start}
-            end={range.end}
+            start={globalView.start}
+            end={globalView.end}
             today={today}
             summary={printSummary}
             showPhases={showPhases}

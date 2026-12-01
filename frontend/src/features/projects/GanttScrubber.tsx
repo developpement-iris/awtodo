@@ -9,14 +9,21 @@ interface GanttScrubberProps {
   /** Étendue de toute la feuille de route. */
   rangeStart: Date;
   rangeEnd: Date;
-  /** Période affichée par le diagramme. */
+  /** Période affichée par le diagramme, `periodEnd` exclu. */
   periodStart: Date;
   periodEnd: Date;
   today: Date;
   /** Pas du glissement : graduation de l'échelle affichée (jour, semaine, mois). */
   step: Unit;
+  /** Fenêtre déplacée : nouveau début, la durée est conservée par l'appelant. */
   onMove: (start: Date) => void;
+  /** Bords de la fenêtre réglables (vue globale) : nouvelles bornes, au pas `step`. */
+  onResize?: (start: Date, end: Date) => void;
+  /** Bouton « Tout afficher », quand la vue globale est réduite. */
+  onReset?: () => void;
 }
+
+type Drag = { mode: "move" | "start" | "end"; x: number; start: Date; end: Date };
 
 /** Jour décalé de `days` jours, à minuit (insensible aux changements d'heure). */
 function addDays(date: Date, days: number): Date {
@@ -31,11 +38,22 @@ function quarterLabel(date: Date): string {
  * Barre glissante au-dessus du diagramme (session du 2026-12-01) : toute
  * l'étendue des projets en miniature, la période affichée en fenêtre qu'on
  * fait glisser (souris, doigt ou flèches du clavier). Un clic à côté de la
- * fenêtre la centre sur ce point.
+ * fenêtre la centre sur ce point. En vue globale, les bords de la fenêtre se
+ * tirent pour réduire ou élargir la période.
  */
-export function GanttScrubber({ rangeStart, rangeEnd, periodStart, periodEnd, today, step, onMove }: GanttScrubberProps) {
+export function GanttScrubber({
+  rangeStart,
+  rangeEnd,
+  periodStart,
+  periodEnd,
+  today,
+  step,
+  onMove,
+  onResize,
+  onReset,
+}: GanttScrubberProps) {
   const trackRef = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ x: number; start: Date } | null>(null);
+  const drag = useRef<Drag | null>(null);
 
   // L'étendue couvre toujours la période affichée, même hors des projets.
   const start = periodStart < rangeStart ? unitStart(periodStart, "month") : rangeStart;
@@ -62,27 +80,44 @@ export function GanttScrubber({ rangeStart, rangeEnd, periodStart, periodEnd, to
     if (next.getTime() !== periodStart.getTime()) onMove(next);
   }
 
+  function resize(edge: "start" | "end", date: Date, from: Drag) {
+    if (!onResize) return;
+    const bounded = snapped(date < start ? start : date > end ? end : date);
+    if (edge === "start") {
+      const latest = shiftUnit(from.end, step, -1);
+      onResize(bounded > latest ? latest : bounded, from.end);
+    } else {
+      const earliest = shiftUnit(from.start, step, 1);
+      onResize(from.start, bounded < earliest ? earliest : bounded);
+    }
+  }
+
   function dateAt(clientX: number): Date {
     const rect = trackRef.current!.getBoundingClientRect();
     const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
     return addDays(start, Math.round(ratio * total));
   }
 
-  function onWindowDown(event: PointerEvent<HTMLDivElement>) {
-    event.stopPropagation();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    drag.current = { x: event.clientX, start: periodStart };
+  function onDown(mode: Drag["mode"]) {
+    return (event: PointerEvent<HTMLElement>) => {
+      event.stopPropagation();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      drag.current = { mode, x: event.clientX, start: periodStart, end: periodEnd };
+    };
   }
 
-  function onWindowMove(event: PointerEvent<HTMLDivElement>) {
-    if (!drag.current || !trackRef.current) return;
-    const days = Math.round(((event.clientX - drag.current.x) / trackRef.current.getBoundingClientRect().width) * total);
-    moveTo(addDays(drag.current.start, days));
+  function onDragMove(event: PointerEvent<HTMLElement>) {
+    const current = drag.current;
+    if (!current || !trackRef.current) return;
+    const days = Math.round(((event.clientX - current.x) / trackRef.current.getBoundingClientRect().width) * total);
+    if (current.mode === "move") moveTo(addDays(current.start, days));
+    else if (current.mode === "start") resize("start", addDays(current.start, days), current);
+    else resize("end", addDays(current.end, days), current);
   }
 
-  function onWindowUp(event: PointerEvent<HTMLDivElement>) {
+  function onUp(event: PointerEvent<HTMLElement>) {
     drag.current = null;
-    event.currentTarget.releasePointerCapture(event.pointerId);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   }
 
   function onTrackDown(event: PointerEvent<HTMLDivElement>) {
@@ -101,6 +136,8 @@ export function GanttScrubber({ rangeStart, rangeEnd, periodStart, periodEnd, to
 
   const showsToday = today >= start && today < end;
   const lastDay = addDays(periodEnd, -1);
+  // Les mouvements d'une poignée remontent jusqu'à la fenêtre, qui les traite.
+  const dragHandlers = { onPointerMove: onDragMove, onPointerUp: onUp, onPointerCancel: onUp };
 
   return (
     <div className="gantt-scrubber">
@@ -112,7 +149,7 @@ export function GanttScrubber({ rangeStart, rangeEnd, periodStart, periodEnd, to
         ))}
         {showsToday && <span className="gantt-scrubber__today" style={{ left: `${percent(today)}%` }} aria-hidden="true" />}
         <div
-          className="gantt-scrubber__window"
+          className={`gantt-scrubber__window${onResize ? " gantt-scrubber__window--resizable" : ""}`}
           style={{ left: `${percent(periodStart)}%`, width: `${(windowDays / total) * 100}%` }}
           role="slider"
           tabIndex={0}
@@ -121,13 +158,31 @@ export function GanttScrubber({ rangeStart, rangeEnd, periodStart, periodEnd, to
           aria-valuemax={total - windowDays}
           aria-valuenow={daysBetween(start, periodStart)}
           aria-valuetext={`du ${DAY_LABEL.format(periodStart)} au ${DAY_LABEL.format(lastDay)}`}
-          onPointerDown={onWindowDown}
-          onPointerMove={onWindowMove}
-          onPointerUp={onWindowUp}
-          onPointerCancel={onWindowUp}
+          onPointerDown={onDown("move")}
           onKeyDown={onKeyDown}
-        />
+          {...dragHandlers}
+        >
+          {onResize && (
+            <>
+              <span
+                className="gantt-scrubber__handle gantt-scrubber__handle--start"
+                title="Tirer pour changer le début"
+                onPointerDown={onDown("start")}
+              />
+              <span
+                className="gantt-scrubber__handle gantt-scrubber__handle--end"
+                title="Tirer pour changer la fin"
+                onPointerDown={onDown("end")}
+              />
+            </>
+          )}
+        </div>
       </div>
+      {onReset && (
+        <button type="button" className="gantt-scrubber__reset" onClick={onReset}>
+          Tout afficher
+        </button>
+      )}
     </div>
   );
 }

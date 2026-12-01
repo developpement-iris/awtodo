@@ -1,11 +1,16 @@
 /* Barre glissante au-dessus du diagramme de la feuille de route (session du 2026-12-01). */
 
 .gantt-scrubber {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   margin: 0;
 }
 
 .gantt-scrubber__track {
   position: relative;
+  flex: 1;
+  min-width: 0;
   height: 28px;
   overflow: hidden;
   border: 1px solid var(--color-border);
@@ -62,4 +67,51 @@
 .gantt-scrubber__window:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
+}
+
+/* Vue globale : poignées sur les bords pour réduire ou élargir la période. */
+.gantt-scrubber__handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 10px;
+  cursor: ew-resize;
+}
+
+.gantt-scrubber__handle::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 3px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--color-accent);
+  transform: translate(-50%, -50%);
+}
+
+.gantt-scrubber__handle--start {
+  left: -5px;
+}
+
+.gantt-scrubber__handle--end {
+  right: -5px;
+}
+
+.gantt-scrubber__reset {
+  flex: none;
+  height: 28px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-accent);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.gantt-scrubber__reset:hover {
+  border-color: var(--color-accent);
 }
