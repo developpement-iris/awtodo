@@ -284,6 +284,19 @@ CELERY_TASK_EAGER_PROPAGATES = env.bool("CELERY_TASK_EAGER_PROPAGATES", default=
 # pour que les tests et le développement restent synchrones et prévisibles.
 BACKGROUND_THREAD_TASKS = env.bool("BACKGROUND_THREAD_TASKS", default=False)
 
+# Envoi des emails par Microsoft Graph depuis une boîte partagée (session du
+# 2026-11-16, voir `apps.common.graph_mail`). Actif avec
+# `EMAIL_BACKEND=apps.common.graph_mail.GraphEmailBackend`.
+GRAPH_MAIL_TENANT_ID = env("GRAPH_MAIL_TENANT_ID", default="")
+GRAPH_MAIL_CLIENT_ID = env("GRAPH_MAIL_CLIENT_ID", default="")
+GRAPH_MAIL_CLIENT_SECRET = env("GRAPH_MAIL_CLIENT_SECRET", default="")
+GRAPH_MAIL_SENDER = env("GRAPH_MAIL_SENDER", default="")
+# Choix du backend par variable d'environnement (Clever) ; `dev.py` repasse
+# par défaut sur la console. Défaut = celui de Django.
+EMAIL_BACKEND = env("EMAIL_BACKEND", default="django.core.mail.backends.smtp.EmailBackend")
+# Base des liens absolus des emails (invitation, réinitialisation).
+FRONTEND_BASE_URL = env("FRONTEND_BASE_URL", default="https://awtodo.reparstores.com")
+
 # Serveur MCP / connecteur Claude (apps.mcp) — django-oauth-toolkit sert de
 # serveur d'autorisation OAuth 2.1 : claude.ai découvre les endpoints via les
 # métadonnées RFC 9728/8414, s'enregistre seul (RFC 7591) et obtient un jeton
