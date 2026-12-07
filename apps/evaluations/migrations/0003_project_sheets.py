@@ -36,6 +36,12 @@ def forwards(apps, schema_editor):
 
 class Migration(migrations.Migration):
 
+    # PostgreSQL refuse, dans une même transaction, de créer un index sur une
+    # table dont des contrôles de clé étrangère sont en attente (« pending
+    # trigger events »). Chaque opération est donc validée séparément ; la
+    # conversion des données reste atomique à elle seule.
+    atomic = False
+
     dependencies = [
         ('accounts', '0020_permissionprofile_user_permission_profiles'),
         ('evaluations', '0002_seed_default_catalog'),
@@ -103,5 +109,5 @@ class Migration(migrations.Migration):
             name='section',
             field=models.CharField(choices=[('besoin_metier', 'Besoin — métier'), ('besoin_projet', 'Besoin — projet'), ('developpement', 'Développement — projet'), ('satisfaction_metier', 'Satisfaction — métier'), ('satisfaction_projet', 'Satisfaction — projet')], max_length=20),
         ),
-        migrations.RunPython(forwards, migrations.RunPython.noop),
+        migrations.RunPython(forwards, migrations.RunPython.noop, atomic=True),
     ]
