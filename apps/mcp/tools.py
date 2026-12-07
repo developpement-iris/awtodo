@@ -33,7 +33,7 @@ TOOLS = [
         "title": "Lister les endpoints Awtodo",
         "description": (
             "Catalogue de l'API Awtodo. Sans argument : liste des domaines (tasks, incidents, projects, "
-            "planning…). Avec `area` et/ou `search` : méthodes, chemins, filtres et champs attendus. "
+            "planning, evaluations = fiches projets…). Avec `area` et/ou `search` : méthodes, chemins, filtres et champs attendus. "
             "À appeler avant awtodo_api_read / awtodo_api_write en cas de doute sur un chemin."
         ),
         "inputSchema": {
@@ -86,13 +86,17 @@ TOOLS = [
 ]
 
 INSTRUCTIONS = (
-    "Awtodo est l'outil interne de gestion de projets, tâches, incidents et planning. Chaque appel "
+    "Awtodo est l'outil interne de gestion de projets, tâches, incidents, planning et fiches projets. Chaque appel "
     "s'exécute avec les droits de la personne connectée : elle ne voit que ses projets/groupes. "
     "Méthode : awtodo_list_endpoints pour découvrir les chemins, puis awtodo_api_read pour lire et "
     "awtodo_api_write pour agir. Les identifiants sont des UUID. Les listes de tâches/incidents ne "
     "renvoient par défaut que les éléments actifs (filtrer `status` pour l'historique). Les "
     "transitions de statut passent par des actions dédiées (ex. POST tasks/<id>/start/, "
-    "POST incidents/<id>/resolve/), jamais par un PATCH du champ status. Confirmer avec "
+    "POST incidents/<id>/resolve/), jamais par un PATCH du champ status. Fiches projets (besoin du "
+    "métier, développement, satisfaction) : GET evaluations/sheets/ (filtres team, project, status, q), "
+    "puis GET evaluations/sheets/<id>/ ; les réponses (`need.answers` pour le métier, `internal.answers` "
+    "pour l'équipe projet) sont indexées par l'id des champs listés dans `questions`. Circuit : POST "
+    "evaluations/sheets/<id>/advance/, reject/, create-project/, link-project/. Confirmer avec "
     "l'utilisateur avant toute modification qu'il n'a pas explicitement demandée."
 )
 

@@ -26,7 +26,11 @@ const STATUS_OPTIONS = (Object.keys(SHEET_STATUS) as EvaluationSheetStatus[]).ma
 /** Menu « Fiches projets » (session du 2026-12-07) : la bibliothèque des
  * fiches des groupes suivis, et les champs de chaque groupe. Réservé aux
  * chefs de projet des groupes et aux administrateurs (notions de budget). */
-export function ProjectSheetsPage() {
+interface ProjectSheetsPageProps {
+  onOpenProject: (projectId: string) => void;
+}
+
+export function ProjectSheetsPage({ onOpenProject }: ProjectSheetsPageProps) {
   const { showToast } = useToast();
   const [section, setSection] = useState<Section>("library");
   const [teams, setTeams] = useState<SheetTeam[] | null>(null);
@@ -130,6 +134,7 @@ export function ProjectSheetsPage() {
               }}
               onBack={() => setOpenSheet(null)}
               backLabel="Bibliothèque"
+              onOpenProject={onOpenProject}
             />
           )}
 
@@ -184,7 +189,7 @@ export function ProjectSheetsPage() {
                   <p>{sheets.length === 0 ? "Aucune fiche pour l'instant." : "Aucune fiche ne correspond aux filtres."}</p>
                 </div>
               )}
-              {shown.length > 0 && <SheetsTable sheets={shown} onOpen={(sheet) => void open(sheet.id)} />}
+              {shown.length > 0 && <SheetsTable sheets={shown} onOpen={(sheet) => void open(sheet.id)} onOpenProject={onOpenProject} />}
             </div>
           )}
 

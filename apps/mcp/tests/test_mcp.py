@@ -236,6 +236,17 @@ class McpToolsTests(TestCase):
         self.assertTrue(result["isError"])
         self.assertIn("pas accessible", result["content"][0]["text"])
 
+    def test_project_sheets_are_readable_but_not_the_business_forms(self):
+        detail = self._call("awtodo_list_endpoints", {"area": "evaluations"})["content"][0]["text"]
+        self.assertIn("GET evaluations/sheets/", detail)
+        self.assertNotIn("evaluations/public/", detail)
+        result = self._call("awtodo_api_read", {"path": "evaluations/sheets/"})
+        self.assertFalse(result["isError"], result)
+        self.assertIn("HTTP 200", result["content"][0]["text"])
+        denied = self._call("awtodo_api_read", {"path": "evaluations/public/mine/"})
+        self.assertTrue(denied["isError"])
+        self.assertIn("pas accessible", denied["content"][0]["text"])
+
     def test_deactivated_account_loses_access(self):
         self.user.account_status = "desactive"
         self.user.is_active = False

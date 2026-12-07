@@ -412,6 +412,36 @@ def link_project(*, actor, sheet, project):
 
 
 @transaction.atomic
+def _format_need_value(value):
+    if isinstance(value, list):
+        return ", ".join(str(item) for item in value)
+    return {"oui": "Oui", "non": "Non"}.get(value, str(value))
+
+
+def _need_summary(sheet):
+    """Description du projet créé depuis une fiche : son origine, puis le
+    besoin exprimé par le métier, champ par champ (champs vides omis)."""
+    origin = f"Créé depuis la fiche projet « {sheet.title} »"
+    if sheet.submitted_by_name:
+        origin += f", envoyée par {sheet.submitted_by_name} le {timezone.localtime(sheet.created_at):%d/%m/%Y}"
+    lines = [origin + "."]
+    need = (
+        ClientResponse.all_objects.filter(sheet=sheet, phase="besoin", status="retenue")
+        .prefetch_related("answers__question")
+        .first()
+    )
+    if need is not None:
+        answers = sorted(
+            (a for a in need.answers.all() if a.value not in (None, "", [])),
+            key=lambda a: (a.question.position, a.question.created_at),
+        )
+        if answers:
+            lines.append("")
+            lines.append("Besoin exprimé par le métier :")
+            lines.extend(f"- {a.question.label} : {_format_need_value(a.value)}" for a in answers)
+    return "\n".join(lines)
+
+
 def create_project_from_sheet(*, actor, sheet, name=None):
     """Crée un projet collaboratif dans le groupe de la fiche ; l'acteur en
     devient chef de projet, la fiche y est rattachée."""
@@ -425,7 +455,7 @@ def create_project_from_sheet(*, actor, sheet, name=None):
     try:
         project = create_project(
             actor=actor, name=_clean_title(name or sheet.title), project_type="collaboratif", team=sheet.team,
-            description=f"Créé depuis la fiche projet « {sheet.title} ».",
+            description=_need_summary(sheet),
         )
     except ProjectPermissionError as exc:
         raise EvaluationPermissionError(str(exc)) from exc

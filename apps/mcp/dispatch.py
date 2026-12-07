@@ -22,12 +22,15 @@ API_PREFIX = "/api/v1/"
 # Endpoints jamais atteignables via le connecteur : flux d'authentification
 # (sans objet pour un utilisateur déjà connecté, et un mot de passe n'a rien
 # à faire dans une conversation) et génération de clés API (la clé en clair
-# finirait dans l'historique de la conversation Claude).
+# finirait dans l'historique de la conversation Claude). Les formulaires du
+# métier des fiches projets exigent un jeton Microsoft, pas une session : sans
+# objet pour le connecteur, qui lit et gère les fiches par `evaluations/sheets/`.
 DENIED_PREFIXES = (
     "accounts/login/",
     "accounts/me/change-password/",
     "accounts/password-reset/",
     "integrations/api-keys/",
+    "evaluations/public/",
 )
 
 ALLOWED_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")

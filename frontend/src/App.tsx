@@ -8,7 +8,7 @@ import { HomePage } from "./features/home/HomePage";
 import { PublicDocsPage } from "./features/docs/PublicDocsPage";
 import { ProjectSheetsPage } from "./features/evaluations/ProjectSheetsPage";
 import { PublicSheetPage } from "./features/evaluations/PublicSheetPage";
-import { getSheetTeams } from "./api/client";
+import { getProject, getSheetTeams } from "./api/client";
 import { InvitationAcceptPage } from "./features/invitations/InvitationAcceptPage";
 import { ResetPasswordPage } from "./features/auth/ResetPasswordPage";
 import { ProjectDetailView } from "./features/projects/ProjectDetailView";
@@ -275,7 +275,15 @@ function App() {
         {route.name === "incidents" && (
           <IncidentsPage createTrigger={createIncidentTrigger} focusIncidentId={route.focusIncidentId} />
         )}
-        {route.name === "sheets" && <ProjectSheetsPage />}
+        {route.name === "sheets" && (
+          <ProjectSheetsPage
+            onOpenProject={(projectId) => {
+              getProject(projectId)
+                .then((project) => setRoute({ name: "project", project }))
+                .catch(() => undefined);
+            }}
+          />
+        )}
         {route.name === "stats" && <GlobalStatsPage />}
         {route.name === "administration" && <AdministrationPage />}
       </div>

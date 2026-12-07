@@ -225,6 +225,23 @@ class TeamSheetTests(TestCase):
             services.create_project_from_sheet(actor=self.manager, sheet=self.sheet)
 
 
+class ProjectFromSubmittedNeedTests(TestCase):
+    def test_project_description_carries_the_need(self):
+        data = make_team_project()
+        identity = services.MetierIdentity(oid="oid-1", name="Claire Martin", email="c.martin@reparstores.com")
+        catalog_questions = list(catalog.get_catalog(data["team"], section="besoin_metier"))
+        values = {"texte_court": "Direction technique", "texte_long": "Un outil de suivi", "choix_unique": "Normale"}
+        sheet = services.submit_need(
+            identity=identity, team_id=str(data["team"].id), title="Suivi des interventions",
+            answers={str(q.id): values[q.answer_type] for q in catalog_questions},
+        )
+        project = services.create_project_from_sheet(actor=data["manager"], sheet=sheet)
+        self.assertIn("Créé depuis la fiche projet « Suivi des interventions », envoyée par Claire Martin", project.description)
+        self.assertIn("Besoin exprimé par le métier :", project.description)
+        first = catalog_questions[0]
+        self.assertIn(f"- {first.label} : {values[first.answer_type]}", project.description)
+
+
 class IndividualProjectSheetTests(TestCase):
     def test_project_without_group_uses_its_own_catalog(self):
         data = make_individual_project()

@@ -7,11 +7,13 @@ const DATE = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", 
 interface SheetsTableProps {
   sheets: EvaluationSheetSummary[];
   onOpen: (sheet: EvaluationSheetSummary) => void;
+  /** Ouvre le projet rattaché (bibliothèque). */
+  onOpenProject?: (projectId: string) => void;
   /** Masque les colonnes Groupe/Projet dans le hub d'un projet. */
   compact?: boolean;
 }
 
-export function SheetsTable({ sheets, onOpen, compact = false }: SheetsTableProps) {
+export function SheetsTable({ sheets, onOpen, onOpenProject, compact = false }: SheetsTableProps) {
   return (
     <div className="evaluations-tab__scroll">
       <table className="evaluations-tab__table">
@@ -40,7 +42,17 @@ export function SheetsTable({ sheets, onOpen, compact = false }: SheetsTableProp
                   <StatusBadge label={status.label} tone={status.tone} />
                 </td>
                 {!compact && <td>{sheet.team_name || "—"}</td>}
-                {!compact && <td>{sheet.project_name || "—"}</td>}
+                {!compact && (
+                  <td>
+                    {sheet.project && onOpenProject ? (
+                      <button type="button" className="sheets-table__project" onClick={() => onOpenProject(sheet.project as string)}>
+                        {sheet.project_name}
+                      </button>
+                    ) : (
+                      sheet.project_name || "—"
+                    )}
+                  </td>
+                )}
                 <td>{sheet.submitted_by_name || "Awtodo"}</td>
                 <td>{DATE.format(new Date(sheet.updated_at))}</td>
                 <td className="evaluations-tab__count">{sheet.response_count}</td>

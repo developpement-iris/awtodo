@@ -1,4 +1,4 @@
-import { ArrowLeft, Check, Copy, FolderPlus, Link2, Printer, RefreshCw } from "lucide-react";
+import { ArrowLeft, Check, Copy, FolderOpen, FolderPlus, Link2, Printer, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
   createProjectFromSheet,
@@ -48,10 +48,19 @@ interface SheetWorkspaceProps {
   backLabel: string;
   /** Faux dans le hub d'un projet : le projet est déjà connu. */
   showProjectActions?: boolean;
+  /** Ouvre le projet rattaché à la fiche. */
+  onOpenProject?: (projectId: string) => void;
 }
 
 /** Une fiche projet : étapes, actions du circuit et ses trois vues. */
-export function SheetWorkspace({ sheet, onChange, onBack, backLabel, showProjectActions = true }: SheetWorkspaceProps) {
+export function SheetWorkspace({
+  sheet,
+  onChange,
+  onBack,
+  backLabel,
+  showProjectActions = true,
+  onOpenProject,
+}: SheetWorkspaceProps) {
   const { showToast } = useToast();
   const [subTab, setSubTab] = useState<SubTab>("fiche");
   const [confirming, setConfirming] = useState<"advance" | "reopen" | "archive" | "rotate-link" | null>(null);
@@ -137,10 +146,22 @@ export function SheetWorkspace({ sheet, onChange, onBack, backLabel, showProject
             <h3>{sheet.title}</h3>
             <StatusBadge label={status.label} tone={status.tone} />
           </div>
+          {sheet.project && onOpenProject && (
+            <button type="button" className="sheet-workspace__project" onClick={() => onOpenProject(sheet.project as string)}>
+              <FolderOpen size={14} strokeWidth={1.75} aria-hidden="true" />
+              Projet {sheet.project_name}
+            </button>
+          )}
           <p className="evaluations-tab__muted">
             {[
               sheet.team_name && `Groupe ${sheet.team_name}`,
-              sheet.project_name ? `Projet ${sheet.project_name}` : showProjectActions ? "Aucun projet rattaché" : null,
+              sheet.project_name
+                ? onOpenProject
+                  ? null
+                  : `Projet ${sheet.project_name}`
+                : showProjectActions
+                  ? "Aucun projet rattaché"
+                  : null,
               sheet.submitted_by_name
                 ? `Émise par ${sheet.submitted_by_name}${sheet.submitted_by_email ? ` (${sheet.submitted_by_email})` : ""} le ${DATE.format(new Date(sheet.created_at))}`
                 : `Créée dans Awtodo le ${DATE.format(new Date(sheet.created_at))}`,
@@ -296,7 +317,7 @@ export function SheetWorkspace({ sheet, onChange, onBack, backLabel, showProject
       {creatingProject && (
         <PromptDialog
           title="Créer le projet"
-          label="Nom du projet, dans le groupe de la fiche"
+          label="Nom du projet, dans le groupe de la fiche. Le besoin du métier est repris dans sa description."
           initialValue={sheet.title}
           confirmLabel="Créer"
           onCancel={() => setCreatingProject(false)}
