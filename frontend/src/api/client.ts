@@ -66,7 +66,10 @@ import type {
   EvaluationResults,
   EvaluationSheetDetail,
   EvaluationSheetSummary,
+  MyProjectSheet,
   PublicEvaluation,
+  PublicNeedForm,
+  SheetTeam,
 } from "../types/watodo";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000/api/v1";
@@ -1431,7 +1434,7 @@ export function getWorkload(params: {
   );
 }
 
-// --- Fiches d'évaluation (session du 2026-11-13) --------------------------
+// --- Fiches projets (2026-12-07, ex-fiches d'évaluation du 2026-11-13) -----
 
 /** Erreur d'une fiche d'évaluation : `questionId` désigne la question fautive. */
 export class EvaluationApiError extends Error {
@@ -1447,10 +1450,10 @@ export class EvaluationApiError extends Error {
 
 async function evaluationRequest<T>(path: string, init: RequestInit = {}, isPublic = false): Promise<T> {
   const options: RequestInit = { ...init };
-  if (init.body !== undefined) {
-    options.headers = { "Content-Type": "application/json", ...(init.headers as Record<string, string> | undefined) };
-  }
-  // Pages publiques : jamais d'en-tête d'authentification.
+  const headers = { ...(init.headers as Record<string, string> | undefined) };
+  if (init.body !== undefined) headers["Content-Type"] = "application/json";
+  options.headers = headers;
+  // Pages publiques : jamais d'en-tête d'authentification Awtodo.
   const response = isPublic ? await fetch(`${API_BASE_URL}${path}`, options) : await authFetch(path, options);
   if (!response.ok) {
     const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
@@ -1498,16 +1501,49 @@ export function moveCatalogQuestion(id: string, direction: "up" | "down"): Promi
   return evaluationJson<EvaluationQuestion>("POST", `/evaluations/catalog/${id}/move/`, { direction });
 }
 
-export function getEvaluationSheets(projectId: string): Promise<EvaluationSheetSummary[]> {
-  return evaluationJson<EvaluationSheetSummary[]>("GET", `/evaluations/sheets/?project=${projectId}`);
+export interface SheetFilters {
+  project?: string;
+  team?: string;
+  statuses?: string[];
+  q?: string;
 }
 
-export function createEvaluationSheet(projectId: string, title: string, clientIntro = ""): Promise<EvaluationSheetDetail> {
+export function getEvaluationSheets(filters: SheetFilters = {}): Promise<EvaluationSheetSummary[]> {
+  const params = new URLSearchParams();
+  if (filters.project) params.set("project", filters.project);
+  if (filters.team) params.set("team", filters.team);
+  if (filters.statuses?.length) params.set("status", filters.statuses.join(","));
+  if (filters.q) params.set("q", filters.q);
+  const query = params.toString();
+  return evaluationJson<EvaluationSheetSummary[]>("GET", `/evaluations/sheets/${query ? `?${query}` : ""}`);
+}
+
+export function getSheetTeams(): Promise<SheetTeam[]> {
+  return evaluationJson<SheetTeam[]>("GET", "/evaluations/sheets/teams/");
+}
+
+export function createEvaluationSheet(
+  target: { project: string } | { team: string },
+  title: string,
+  clientIntro = "",
+): Promise<EvaluationSheetDetail> {
   return evaluationJson<EvaluationSheetDetail>("POST", "/evaluations/sheets/", {
-    project: projectId,
+    ...target,
     title,
     client_intro: clientIntro,
   });
+}
+
+export function rejectEvaluationSheet(id: string, reason: string): Promise<EvaluationSheetDetail> {
+  return evaluationJson<EvaluationSheetDetail>("POST", `/evaluations/sheets/${id}/reject/`, { reason });
+}
+
+export function linkSheetToProject(id: string, projectId: string): Promise<EvaluationSheetDetail> {
+  return evaluationJson<EvaluationSheetDetail>("POST", `/evaluations/sheets/${id}/link-project/`, { project: projectId });
+}
+
+export function createProjectFromSheet(id: string, name = ""): Promise<EvaluationSheetDetail> {
+  return evaluationJson<EvaluationSheetDetail>("POST", `/evaluations/sheets/${id}/create-project/`, { name });
 }
 
 export function getEvaluationSheet(id: string): Promise<EvaluationSheetDetail> {
@@ -1545,7 +1581,7 @@ export function moveSheetQuestion(sheetId: string, questionId: string, direction
 
 export function transitionEvaluationSheet(
   id: string,
-  action: "open" | "close" | "reopen" | "archive" | "rotate-link",
+  action: "advance" | "reopen" | "archive" | "rotate-link",
 ): Promise<EvaluationSheetDetail> {
   return evaluationJson<EvaluationSheetDetail>("POST", `/evaluations/sheets/${id}/${action}/`);
 }
@@ -1588,21 +1624,47 @@ export async function downloadEvaluationExport(id: string, title: string): Promi
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
-  saveBlob(await response.blob(), `evaluation-${slug || id}.csv`);
+  saveBlob(await response.blob(), `fiche-${slug || id}.csv`);
 }
 
-export function getPublicEvaluation(token: string): Promise<PublicEvaluation> {
-  return evaluationRequest<PublicEvaluation>(`/evaluations/public/${token}/`, {}, true);
+// Formulaires du métier : pas de compte Awtodo, un jeton d'identité
+// Microsoft du tenant dans `X-Microsoft-Id-Token` (vérifié par le serveur).
+
+function metierRequest<T>(idToken: string, path: string, method = "GET", body?: unknown): Promise<T> {
+  return evaluationRequest<T>(
+    path,
+    {
+      method,
+      headers: { "X-Microsoft-Id-Token": idToken },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    },
+    true,
+  );
+}
+
+export function getPublicNeedForm(idToken: string, teamId?: string): Promise<PublicNeedForm> {
+  return metierRequest<PublicNeedForm>(idToken, `/evaluations/public/need-form/${teamId ? `?team=${teamId}` : ""}`);
+}
+
+export function submitPublicNeed(
+  idToken: string,
+  input: { team: string; title: string; answers: Record<string, EvaluationAnswerValue> },
+): Promise<{ id: string; detail: string }> {
+  return metierRequest(idToken, "/evaluations/public/need/", "POST", input);
+}
+
+export function getMyProjectSheets(idToken: string): Promise<MyProjectSheet[]> {
+  return metierRequest<MyProjectSheet[]>(idToken, "/evaluations/public/mine/");
+}
+
+export function getPublicEvaluation(idToken: string, token: string): Promise<PublicEvaluation> {
+  return metierRequest<PublicEvaluation>(idToken, `/evaluations/public/satisfaction/${token}/`);
 }
 
 export function submitPublicEvaluation(
+  idToken: string,
   token: string,
-  respondentName: string,
   answers: Record<string, EvaluationAnswerValue>,
 ): Promise<{ detail: string }> {
-  return evaluationRequest<{ detail: string }>(
-    `/evaluations/public/${token}/responses/`,
-    { method: "POST", body: JSON.stringify({ respondent_name: respondentName, answers }) },
-    true,
-  );
+  return metierRequest(idToken, `/evaluations/public/satisfaction/${token}/`, "POST", { answers });
 }

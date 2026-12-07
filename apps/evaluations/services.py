@@ -1,17 +1,23 @@
-"""Fiches d'évaluation : création (copie figée du catalogue), questions
-propres à la fiche, cycle de vie et lien public."""
+"""Fiches projets : droits, création (copie figée du catalogue), champs
+propres à une fiche, circuit Besoin -> Développement -> Satisfaction,
+rattachement à un projet et formulaires du métier (connexion Microsoft, sans
+compte Awtodo)."""
 
 import secrets
+from dataclasses import dataclass
 
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Count, Q
 from django.utils import timezone
 
+from apps.accounts.models import Team
 from apps.accounts.services import can_manage_team, is_organisation_admin
 from apps.common.audit import record_event
-from apps.projects.services import is_project_manager
+from apps.projects.models import ProjectMembership
+from apps.projects.services import ProjectPermissionError, ProjectValidationError, create_project, is_project_manager
 
-from .answers import AnswerError, clean_answers
+from .answers import clean_answers
 from .catalog import catalog_scope, get_catalog, seed_default_catalog, swap_position
 from .definitions import (
     EvaluationPermissionError,
@@ -20,65 +26,149 @@ from .definitions import (
     definition_of,
     ensure_no_dependents,
 )
-from .models import Answer, ClientResponse, EvaluationSheet, InternalEvaluation, SheetQuestion
+from .models import PROJET_SECTIONS, Answer, ClientResponse, EvaluationSheet, InternalEvaluation, SheetQuestion
 
-# Contrairement au catalogue, une question propre à une fiche en brouillon
-# peut changer de type : elle n'a encore aucune réponse.
+# Un champ propre à une fiche peut changer de type : il n'a encore aucune
+# réponse tant que sa section est modifiable (voir `_ensure_section_open`).
 _EDITABLE = {"label", "help_text", "answer_type", "options", "required", "condition_on", "condition_values"}
+
+# Statuts où l'équipe projet travaille encore sur la fiche.
+_WORKING_STATUSES = ("soumise", "en_developpement", "en_satisfaction", "cloturee")
+_NEXT_STATUS = {"soumise": "en_developpement", "en_developpement": "en_satisfaction", "en_satisfaction": "cloturee"}
 
 
 # --- Droits --------------------------------------------------------------
+#
+# Décision du 2026-12-07 : la fiche porte des notions de budget, elle n'est
+# visible que des chefs de projet du groupe (chef d'au moins un projet du
+# groupe), des administrateurs du groupe et des administrateurs de
+# l'organisation. Pour une fiche rattachée à un projet, les chefs de ce
+# projet s'y ajoutent (cas d'un projet sans groupe). Voir et traiter une
+# fiche demandent les mêmes droits.
 
 
-def can_manage_sheets(user, project):
-    return is_project_manager(user, project)
+def _authenticated(user):
+    return user is not None and getattr(user, "is_authenticated", False)
 
 
-def can_view_sheets(user, project):
-    """Chefs de projet, admins du groupe du projet, admins d'organisation —
-    décision du 2026-11-13 (les deux parties de la fiche leur sont visibles)."""
+def is_team_project_manager(user, team):
+    if not _authenticated(user):
+        return False
+    return ProjectMembership.objects.filter(
+        project__team=team, user=user, status="active", role="chef_de_projet"
+    ).exists()
+
+
+def can_handle_team_sheets(user, team):
+    if not _authenticated(user):
+        return False
+    return (
+        is_organisation_admin(user, team.organisation)
+        or can_manage_team(user, team)
+        or is_team_project_manager(user, team)
+    )
+
+
+def sheet_team(sheet):
+    if sheet.project_id and sheet.project.team_id:
+        return sheet.project.team
+    return sheet.team
+
+
+def can_manage_project_sheets(user, project):
+    """Fiches d'un projet (onglet Fiches du hub projet)."""
+    if not _authenticated(user):
+        return False
     if is_project_manager(user, project) or is_organisation_admin(user, project.organisation):
         return True
-    return bool(project.team_id and can_manage_team(user, project.team))
+    return bool(project.team_id and can_handle_team_sheets(user, project.team))
 
 
-def _ensure_manage(actor, project):
-    if not can_manage_sheets(actor, project):
-        raise EvaluationPermissionError("Réservé aux chefs de projet.")
+def can_manage_sheets(user, sheet):
+    if sheet.project_id and can_manage_project_sheets(user, sheet.project):
+        return True
+    team = sheet_team(sheet)
+    return bool(team is not None and can_handle_team_sheets(user, team))
 
 
-def _ensure_view(actor, project):
-    if not can_view_sheets(actor, project):
-        raise EvaluationPermissionError("Réservé aux chefs de projet et aux administrateurs.")
+def _ensure_manage(actor, sheet):
+    if not can_manage_sheets(actor, sheet):
+        raise EvaluationPermissionError("Réservé aux chefs de projet et aux administrateurs du groupe.")
+
+
+def handled_teams(user):
+    """Groupes dont `user` peut voir les fiches (Bibliothèque)."""
+    if not _authenticated(user):
+        return []
+    teams = Team.all_objects.filter(status="actif")
+    if not getattr(user, "is_platform_admin", False):
+        teams = teams.filter(organisation_id=user.organisation_id)
+    return [team for team in teams.order_by("name") if can_handle_team_sheets(user, team)]
 
 
 # --- Lecture -------------------------------------------------------------
 
 
-def sheet_questions(sheet, section=None):
+def sheet_questions(sheet, section=None, sections=None):
     qs = SheetQuestion.all_objects.filter(sheet=sheet, status="active")
     if section is not None:
         qs = qs.filter(section=section)
+    if sections is not None:
+        qs = qs.filter(section__in=list(sections))
     return qs.order_by("section", "position", "created_at")
 
 
 def public_path(sheet):
-    if sheet.status == "ouverte" and sheet.public_token:
-        return f"/evaluation/{sheet.public_token}"
+    if sheet.status == "en_satisfaction" and sheet.public_token:
+        return f"/fiche/{sheet.public_token}"
     return None
 
 
-def list_sheets(*, actor, project):
-    _ensure_view(actor, project)
-    return (
-        EvaluationSheet.all_objects.filter(project=project)
-        .annotate(response_count=Count("client_responses", filter=Q(client_responses__status="retenue")))
-        .order_by("-created_at")
+def _with_counts(qs):
+    return qs.select_related("project", "team", "project__team").annotate(
+        response_count=Count(
+            "client_responses",
+            filter=Q(client_responses__status="retenue", client_responses__phase="satisfaction"),
+        )
     )
 
 
+def visible_sheets(user):
+    if not _authenticated(user):
+        return EvaluationSheet.all_objects.none()
+    qs = EvaluationSheet.all_objects.all()
+    if getattr(user, "is_platform_admin", False):
+        return qs
+    if is_organisation_admin(user):
+        org = user.organisation_id
+        return qs.filter(Q(team__organisation_id=org) | Q(project__organisation_id=org))
+    teams = handled_teams(user)
+    managed = ProjectMembership.objects.filter(user=user, status="active", role="chef_de_projet").values(
+        "project_id"
+    )
+    return qs.filter(Q(team__in=teams) | Q(project__team__in=teams) | Q(project_id__in=managed))
+
+
+def list_sheets(*, actor, project=None, team=None, statuses=None, search=None):
+    """Bibliothèque. `project` : fiches d'un projet (droits du projet).
+    Sinon toutes les fiches visibles, filtrées par groupe, statuts, texte."""
+    if project is not None:
+        if not can_manage_project_sheets(actor, project):
+            raise EvaluationPermissionError("Réservé aux chefs de projet et aux administrateurs.")
+        qs = EvaluationSheet.all_objects.filter(project=project)
+    else:
+        qs = visible_sheets(actor)
+        if team is not None:
+            qs = qs.filter(Q(team=team) | Q(project__team=team))
+    if statuses:
+        qs = qs.filter(status__in=list(statuses))
+    if search:
+        qs = qs.filter(Q(title__icontains=search) | Q(submitted_by_name__icontains=search))
+    return _with_counts(qs).order_by("-created_at")
+
+
 def get_sheet(*, actor, sheet):
-    _ensure_view(actor, sheet.project)
+    _ensure_manage(actor, sheet)
     return sheet
 
 
@@ -92,19 +182,12 @@ def _clean_title(title):
     return title[:200]
 
 
-@transaction.atomic
-def create_sheet(*, actor, project, title, client_intro=""):
-    """Copie les questions actives du catalogue (groupe ou projet sans groupe)
-    dans la fiche, conditions comprises : modifier le catalogue ensuite ne
-    change rien à cette fiche."""
-    _ensure_manage(actor, project)
-    sheet = EvaluationSheet.all_objects.create(
-        project=project, title=_clean_title(title), client_intro=(client_intro or "").strip(), created_by=actor
-    )
-    scope = catalog_scope(project)
-    # Filet de sécurité : une portée sans aucune question (projet converti en
-    # collaboratif, groupe créé hors signal…) reçoit le catalogue par défaut
-    # avant la copie. Idempotent : rien si la portée a déjà des questions.
+def _copy_catalog(sheet, scope):
+    """Copie figée des champs actifs du catalogue, conditions comprises :
+    modifier le catalogue ensuite ne change rien à cette fiche. Renvoie
+    {id du champ du catalogue: copie}."""
+    # Filet de sécurité : une portée sans champ dans une section (groupe créé
+    # hors signal, projet converti…) reçoit d'abord les champs par défaut.
     seed_default_catalog(scope)
     sources = list(get_catalog(scope))
     copies = {}
@@ -121,14 +204,38 @@ def create_sheet(*, actor, project, title, client_intro=""):
             if copy.condition_on is None:  # cible archivée entre-temps
                 copy.condition_values = []
             copy.save(update_fields=["condition_on", "condition_values"])
+    return copies
+
+
+@transaction.atomic
+def create_sheet(*, actor, title, project=None, team=None, client_intro=""):
+    """Création depuis Awtodo, par l'équipe projet, sur un projet ou pour un
+    groupe. La phase Besoin métier reste alors vide."""
+    if (project is None) == (team is None):
+        raise EvaluationValidationError("Indiquez soit un projet, soit un groupe.")
+    if project is not None:
+        if not can_manage_project_sheets(actor, project):
+            raise EvaluationPermissionError("Réservé aux chefs de projet et aux administrateurs.")
+        scope = catalog_scope(project)
+        team = project.team
+    else:
+        if not can_handle_team_sheets(actor, team):
+            raise EvaluationPermissionError("Réservé aux chefs de projet et aux administrateurs du groupe.")
+        scope = team
+    sheet = EvaluationSheet.all_objects.create(
+        project=project, team=team, title=_clean_title(title), client_intro=(client_intro or "").strip(),
+        created_by=actor,
+    )
+    _copy_catalog(sheet, scope)
     record_event(
-        sheet, actor=actor, verb="created", description=f"Fiche d'évaluation créée : {sheet.title}", project=project
+        sheet, actor=actor, verb="created", description=f"Fiche projet créée : {sheet.title}",
+        project=project, team=team,
     )
     return sheet
 
 
 def update_sheet(*, actor, sheet, title=None, client_intro=None):
-    _ensure_manage(actor, sheet.project)
+    _ensure_manage(actor, sheet)
     if sheet.status == "archivee":
         raise EvaluationValidationError("Cette fiche est archivée.")
     if title is not None:
@@ -139,22 +246,34 @@ def update_sheet(*, actor, sheet, title=None, client_intro=None):
     return sheet
 
 
-def _ensure_draft(sheet):
-    if sheet.status != "brouillon":
-        raise EvaluationValidationError("Les questions ne se modifient plus une fois la fiche ouverte.")
+def _ensure_section_open(sheet, section):
+    """Champs propres à une fiche : modifiables tant que personne n'a pu y
+    répondre. Besoin métier : rempli à l'envoi, figé. Satisfaction métier :
+    jusqu'à l'ouverture du formulaire. Champs projet : tant que la fiche est
+    en cours."""
+    if section == "besoin_metier":
+        raise EvaluationValidationError("Les champs du besoin métier sont figés une fois la fiche envoyée.")
+    if section == "satisfaction_metier":
+        if sheet.status not in ("soumise", "en_developpement"):
+            raise EvaluationValidationError(
+                "Les champs de satisfaction ne se modifient plus une fois le formulaire ouvert."
+            )
+        return
+    if sheet.status not in ("soumise", "en_developpement", "en_satisfaction"):
+        raise EvaluationValidationError("Cette fiche n'est plus en cours.")
 
 
 def _ensure_custom(question):
     if question.catalog_question_id:
         raise EvaluationValidationError(
-            "Question générique : modifiez-la dans le catalogue du groupe, elle s'appliquera aux prochaines fiches."
+            "Champ générique : modifiez-le dans les champs du groupe, il s'appliquera aux prochaines fiches."
         )
 
 
 def add_sheet_question(*, actor, sheet, section, label, answer_type, help_text="", options=None,
                        required=False, condition_on=None, condition_values=None):
-    _ensure_manage(actor, sheet.project)
-    _ensure_draft(sheet)
+    _ensure_manage(actor, sheet)
+    _ensure_section_open(sheet, section)
     fields = clean_definition(
         siblings=list(sheet_questions(sheet)), current=None, section=section, label=label, help_text=help_text,
         answer_type=answer_type, options=options, required=required, condition_on=condition_on,
@@ -166,8 +285,8 @@ def add_sheet_question(*, actor, sheet, section, label, answer_type, help_text="
 
 def update_sheet_question(*, actor, question, **changes):
     sheet = question.sheet
-    _ensure_manage(actor, sheet.project)
-    _ensure_draft(sheet)
+    _ensure_manage(actor, sheet)
+    _ensure_section_open(sheet, question.section)
     _ensure_custom(question)
     if set(changes) - _EDITABLE:
         raise EvaluationValidationError("Champ non modifiable.")
@@ -181,8 +300,8 @@ def update_sheet_question(*, actor, question, **changes):
 
 
 def archive_sheet_question(*, actor, question):
-    _ensure_manage(actor, question.sheet.project)
-    _ensure_draft(question.sheet)
+    _ensure_manage(actor, question.sheet)
+    _ensure_section_open(question.sheet, question.section)
     _ensure_custom(question)
     ensure_no_dependents(question)
     question.status = "archived"
@@ -191,140 +310,133 @@ def archive_sheet_question(*, actor, question):
 
 
 def move_sheet_question(*, actor, question, direction):
-    """Réordonner reste permis pour les questions génériques : l'ordre
+    """Réordonner reste permis pour les champs génériques : l'ordre
     n'affecte pas les statistiques."""
-    _ensure_manage(actor, question.sheet.project)
-    _ensure_draft(question.sheet)
+    _ensure_manage(actor, question.sheet)
+    _ensure_section_open(question.sheet, question.section)
     swap_position(list(sheet_questions(question.sheet, section=question.section)), question, direction)
     return question
 
 
-# --- Cycle de vie --------------------------------------------------------
+# --- Circuit -------------------------------------------------------------
 
 
-def _ensure_status(actor, sheet, allowed, message):
-    _ensure_manage(actor, sheet.project)
-    if sheet.status not in allowed:
-        raise EvaluationValidationError(message)
+def _audit(sheet, actor, verb, description):
+    record_event(sheet, actor=actor, verb=verb, description=description, project=sheet.project, team=sheet.team)
 
 
-def open_sheet(*, actor, sheet):
-    _ensure_status(actor, sheet, {"brouillon"}, "Seule une fiche en brouillon s'ouvre.")
-    if not sheet_questions(sheet, section="client").exists():
-        raise EvaluationValidationError("Ajoutez au moins une question client avant d'ouvrir la fiche.")
-    sheet.status = "ouverte"
-    sheet.public_token = sheet.public_token or secrets.token_urlsafe(24)
-    sheet.opened_at = timezone.now()
+def advance_sheet(*, actor, sheet):
+    """Soumise -> en développement -> en satisfaction -> clôturée. L'ouverture
+    de la satisfaction crée le lien du formulaire métier."""
+    _ensure_manage(actor, sheet)
+    target = _NEXT_STATUS.get(sheet.status)
+    if target is None:
+        raise EvaluationValidationError("Cette fiche n'a pas d'étape suivante.")
+    if target == "en_satisfaction":
+        if not sheet_questions(sheet, section="satisfaction_metier").exists():
+            raise EvaluationValidationError("Ajoutez au moins un champ de satisfaction métier avant de l'ouvrir.")
+        sheet.public_token = sheet.public_token or secrets.token_urlsafe(24)
+        sheet.opened_at = timezone.now()
+    if target == "cloturee":
+        sheet.closed_at = timezone.now()
+    sheet.status = target
     sheet.save()
-    record_event(
-        sheet, actor=actor, verb="sent", description=f"Fiche d'évaluation ouverte : {sheet.title}",
-        project=sheet.project,
-    )
-    return sheet
-
-
-def close_sheet(*, actor, sheet):
-    _ensure_status(actor, sheet, {"ouverte"}, "Seule une fiche ouverte se clôt.")
-    sheet.status = "close"
-    sheet.closed_at = timezone.now()
-    sheet.save()
+    _audit(sheet, actor, "field_changed", f"Fiche projet « {sheet.title} » : {sheet.get_status_display().lower()}")
     return sheet
 
 
 def reopen_sheet(*, actor, sheet):
-    _ensure_status(actor, sheet, {"close"}, "Seule une fiche close se rouvre.")
-    sheet.status = "ouverte"
+    _ensure_manage(actor, sheet)
+    if sheet.status != "cloturee":
+        raise EvaluationValidationError("Seule une fiche clôturée se rouvre.")
+    sheet.status = "en_satisfaction"
     sheet.closed_at = None
     sheet.save()
     return sheet
 
 
+def reject_sheet(*, actor, sheet, reason):
+    _ensure_manage(actor, sheet)
+    if sheet.status not in ("soumise", "en_developpement"):
+        raise EvaluationValidationError("Seule une fiche soumise ou en développement se rejette.")
+    reason = (reason or "").strip()
+    if not reason:
+        raise EvaluationValidationError("Indiquez le motif du rejet.")
+    sheet.status = "rejetee"
+    sheet.rejection_reason = reason
+    sheet.save()
+    _audit(sheet, actor, "field_changed", f"Fiche projet rejetée : {sheet.title}")
+    return sheet
+
+
 def archive_sheet(*, actor, sheet):
-    _ensure_status(actor, sheet, {"brouillon", "close"}, "Clôturez la fiche avant de l'archiver.")
+    _ensure_manage(actor, sheet)
+    if sheet.status not in ("cloturee", "rejetee"):
+        raise EvaluationValidationError("Clôturez ou rejetez la fiche avant de l'archiver.")
     sheet.status = "archivee"
     sheet.save()
-    record_event(
-        sheet, actor=actor, verb="archived", description=f"Fiche d'évaluation archivée : {sheet.title}",
-        project=sheet.project,
-    )
+    _audit(sheet, actor, "archived", f"Fiche projet archivée : {sheet.title}")
     return sheet
 
 
 def rotate_sheet_link(*, actor, sheet):
     """Nouveau jeton : l'ancien lien cesse aussitôt de fonctionner."""
-    _ensure_status(actor, sheet, {"ouverte"}, "Le lien ne se régénère que sur une fiche ouverte.")
+    _ensure_manage(actor, sheet)
+    if sheet.status != "en_satisfaction":
+        raise EvaluationValidationError("Le lien ne se régénère que pendant la satisfaction.")
     sheet.public_token = secrets.token_urlsafe(24)
     sheet.save(update_fields=["public_token", "updated_at"])
     return sheet
 
 
-# --- Formulaire public (sans compte) -------------------------------------
+# --- Rattachement à un projet --------------------------------------------
 
 
-class SheetClosedError(Exception):
-    pass
-
-
-def _public_question(question):
-    return {
-        "id": str(question.id), "label": question.label, "help_text": question.help_text,
-        "answer_type": question.answer_type, "options": question.options, "required": question.required,
-        "condition_on": str(question.condition_on_id) if question.condition_on_id else None,
-        "condition_values": question.condition_values,
-    }
-
-
-def _sheet_by_token(token):
-    if not token:
-        return None
-    return (
-        EvaluationSheet.all_objects.select_related("project")
-        .filter(public_token=token).exclude(status__in=["brouillon", "archivee"]).first()
+def link_project(*, actor, sheet, project):
+    """Rattache la fiche à un projet existant du même groupe."""
+    _ensure_manage(actor, sheet)
+    if sheet.status == "archivee":
+        raise EvaluationValidationError("Cette fiche est archivée.")
+    team = sheet_team(sheet)
+    if team is not None and project.team_id != team.id:
+        raise EvaluationValidationError("Le projet doit appartenir au groupe de la fiche.")
+    if not can_manage_project_sheets(actor, project):
+        raise EvaluationPermissionError("Vous devez être chef de ce projet.")
+    sheet.project = project
+    sheet.save(update_fields=["project", "updated_at"])
+    record_event(
+        sheet, actor=actor, verb="field_changed",
+        description=f"Fiche projet « {sheet.title} » rattachée au projet", project=project, team=sheet.team,
     )
-
-
-def get_public_sheet(token):
-    """Seul contenu exposé sans compte : titre, intro, nom du projet et
-    questions client d'une fiche ouverte. Jamais la partie chef de projet."""
-    sheet = _sheet_by_token(token)
-    if sheet is None:
-        return None
-    if sheet.status != "ouverte":
-        return {"closed": True, "title": sheet.title, "project_name": sheet.project.name}
-    return {
-        "closed": False,
-        "title": sheet.title,
-        "client_intro": sheet.client_intro,
-        "project_name": sheet.project.name,
-        "questions": [_public_question(q) for q in sheet_questions(sheet, section="client")],
-    }
+    return sheet
 
 
 @transaction.atomic
-def submit_client_response(*, token, respondent_name, answers):
-    """`None` si le lien est inconnu. Seules les questions client sont
-    acceptées : une réponse à une question interne est refusée."""
-    sheet = _sheet_by_token(token)
-    if sheet is None:
-        return None
-    if sheet.status != "ouverte":
-        raise SheetClosedError("Ce formulaire n'accepte plus de réponses.")
-    name = (respondent_name or "").strip()
-    if not name:
-        raise AnswerError(None, "Indiquez votre nom.")
-    if len(name) > 150:
-        raise AnswerError(None, "Le nom ne peut pas dépasser 150 caractères.")
-    questions = list(sheet_questions(sheet, section="client"))
-    cleaned = clean_answers(questions, answers, enforce_required=True)
-    response = ClientResponse.all_objects.create(sheet=sheet, respondent_name=name)
-    Answer.objects.bulk_create(
-        Answer(question=question, client_response=response, value=cleaned[str(question.id)])
-        for question in questions
-    )
-    return response
+def create_project_from_sheet(*, actor, sheet, name=None):
+    """Crée un projet collaboratif dans le groupe de la fiche ; l'acteur en
+    devient chef de projet, la fiche y est rattachée."""
+    _ensure_manage(actor, sheet)
+    if sheet.project_id:
+        raise EvaluationValidationError("Cette fiche est déjà rattachée à un projet.")
+    if sheet.team_id is None:
+        raise EvaluationValidationError("Cette fiche n'a pas de groupe.")
+    if sheet.status in ("rejetee", "archivee"):
+        raise EvaluationValidationError("Cette fiche n'est plus en cours.")
+    try:
+        project = create_project(
+            actor=actor, name=_clean_title(name or sheet.title), project_type="collaboratif", team=sheet.team,
+            description=f"Créé depuis la fiche projet « {sheet.title} ».",
+        )
+    except ProjectPermissionError as exc:
+        raise EvaluationPermissionError(str(exc)) from exc
+    except ProjectValidationError as exc:
+        raise EvaluationValidationError(str(exc)) from exc
+    sheet.project = project
+    sheet.save(update_fields=["project", "updated_at"])
+    return project
 
 
-# --- Partie chef de projet et réponses (tâche 6) -------------------------
+# --- Partie équipe projet ------------------------------------------------
 
 
 def internal_evaluation(sheet):
@@ -340,14 +452,18 @@ def internal_answers(sheet):
 
 @transaction.atomic
 def save_internal_evaluation(*, actor, sheet, answers):
-    """Partie chef de projet : une seule par fiche, enregistrement partiel
-    (pas de champ obligatoire imposé), écrase la saisie précédente. Les
-    réponses ne sont jamais supprimées : une réponse vidée garde `value=None`."""
-    _ensure_manage(actor, sheet.project)
-    if sheet.status not in ("ouverte", "close"):
-        raise EvaluationValidationError("La partie chef de projet se remplit une fois la fiche ouverte.")
-    questions = list(sheet_questions(sheet, section="interne"))
-    cleaned = clean_answers(questions, answers or {}, enforce_required=False)
+    """Champs projet, toutes phases : une seule saisie par fiche, partagée,
+    enregistrement partiel (aucun champ obligatoire imposé). Les réponses
+    envoyées complètent les précédentes : on peut enregistrer une phase à la
+    fois. Jamais supprimées : une réponse vidée garde `value=None`."""
+    _ensure_manage(actor, sheet)
+    if sheet.status not in _WORKING_STATUSES:
+        raise EvaluationValidationError("Cette fiche n'est plus en cours.")
+    questions = list(sheet_questions(sheet, sections=PROJET_SECTIONS))
+    known = {str(q.id) for q in questions}
+    merged = {key: value for key, value in internal_answers(sheet).items() if key in known}
+    merged.update({str(key): value for key, value in (answers or {}).items()})
+    cleaned = clean_answers(questions, merged, enforce_required=False)
     evaluation, _ = InternalEvaluation.objects.get_or_create(sheet=sheet, defaults={"updated_by": actor})
     evaluation.updated_by = actor
     evaluation.save()
@@ -358,8 +474,11 @@ def save_internal_evaluation(*, actor, sheet, answers):
     return evaluation
 
 
+# --- Réponses du métier --------------------------------------------------
+
+
 def _set_response_status(actor, response, from_status, to_status, message):
-    _ensure_manage(actor, response.sheet.project)
+    _ensure_manage(actor, response.sheet)
     if response.status != from_status:
         raise EvaluationValidationError(message)
     response.status = to_status
@@ -376,16 +495,194 @@ def restore_response(*, actor, response):
 
 
 def list_responses(*, actor, sheet):
-    """Toutes les réponses client, retenues et écartées, les plus récentes d'abord."""
-    _ensure_view(actor, sheet.project)
+    """Toutes les réponses du métier (besoin et satisfaction), retenues et
+    écartées, les plus récentes d'abord."""
+    _ensure_manage(actor, sheet)
     responses = ClientResponse.all_objects.filter(sheet=sheet).prefetch_related("answers").order_by("-created_at")
     return [
         {
             "id": str(r.id),
+            "phase": r.phase,
             "respondent_name": r.respondent_name,
+            "respondent_email": r.respondent_email,
             "created_at": r.created_at,
+            "updated_at": r.updated_at,
             "status": r.status,
             "answers": {str(a.question_id): a.value for a in r.answers.all()},
         }
         for r in responses
     ]
+
+
+# --- Formulaires du métier (connexion Microsoft, sans compte) ------------
+
+
+@dataclass(frozen=True)
+class MetierIdentity:
+    """Personne du tenant, d'après un jeton d'identité Microsoft vérifié. Le
+    jeton lui-même n'est jamais stocké."""
+
+    oid: str
+    name: str
+    email: str
+
+    @classmethod
+    def from_claims(cls, claims):
+        email = (claims.get("email") or claims.get("preferred_username") or "").strip().lower()
+        name = (claims.get("name") or "").strip() or email
+        return cls(oid=claims["oid"], name=name[:150], email=email[:254])
+
+
+class SheetClosedError(Exception):
+    pass
+
+
+def public_question(question):
+    return {
+        "id": str(question.id), "label": question.label, "help_text": question.help_text,
+        "answer_type": question.answer_type, "options": question.options, "required": question.required,
+        "condition_on": str(question.condition_on_id) if question.condition_on_id else None,
+        "condition_values": question.condition_values,
+    }
+
+
+def _public_team(team_id):
+    if not team_id:
+        return None
+    try:
+        return Team.all_objects.filter(pk=team_id, status="actif").first()
+    except (ValueError, ValidationError):
+        return None
+
+
+def public_need_form(team_id=None):
+    """Groupes destinataires, et champs du besoin métier du groupe choisi."""
+    teams = [{"id": str(t.id), "name": t.name} for t in Team.all_objects.filter(status="actif").order_by("name")]
+    data = {"teams": teams, "questions": []}
+    team = _public_team(team_id)
+    if team is not None:
+        seed_default_catalog(team)
+        data["questions"] = [public_question(q) for q in get_catalog(team, section="besoin_metier")]
+    return data
+
+
+@transaction.atomic
+def submit_need(*, identity, team_id, title, answers):
+    """Envoi d'une fiche par le métier. Les réponses arrivent indexées par les
+    champs du catalogue du groupe, recopiés dans la fiche à sa création."""
+    team = _public_team(team_id)
+    if team is None:
+        raise EvaluationValidationError("Choisissez le groupe concerné.")
+    title = _clean_title(title)
+    seed_default_catalog(team)
+    catalog_questions = list(get_catalog(team, section="besoin_metier"))
+    cleaned = clean_answers(catalog_questions, answers or {}, enforce_required=True)
+    sheet = EvaluationSheet.all_objects.create(
+        team=team, title=title, submitted_by_name=identity.name, submitted_by_email=identity.email,
+        submitted_by_oid=identity.oid,
+    )
+    copies = _copy_catalog(sheet, team)
+    response = ClientResponse.all_objects.create(
+        sheet=sheet, phase="besoin", respondent_name=identity.name, respondent_email=identity.email,
+        respondent_oid=identity.oid,
+    )
+    Answer.objects.bulk_create(
+        Answer(question=copies[q.pk], client_response=response, value=cleaned[str(q.id)])
+        for q in catalog_questions
+        if q.pk in copies
+    )
+    record_event(
+        sheet, actor=None, verb="created", description=f"Fiche projet envoyée par {identity.name} : {title}",
+        team=team, organisation=team.organisation,
+    )
+    return sheet
+
+
+def my_sheets(identity):
+    """Suivi côté métier : les fiches envoyées par cette personne."""
+    sheets = (
+        EvaluationSheet.all_objects.filter(submitted_by_oid=identity.oid)
+        .select_related("team", "project")
+        .order_by("-created_at")
+    )
+    return [
+        {
+            "id": str(sheet.id),
+            "title": sheet.title,
+            "status": sheet.status,
+            "status_label": sheet.get_status_display(),
+            "team_name": sheet.team.name if sheet.team_id else "",
+            "project_name": sheet.project.name if sheet.project_id else "",
+            "created_at": sheet.created_at,
+            "rejection_reason": sheet.rejection_reason if sheet.status == "rejetee" else "",
+            "satisfaction_path": public_path(sheet),
+        }
+        for sheet in sheets
+    ]
+
+
+def _sheet_by_token(token):
+    if not token:
+        return None
+    return (
+        EvaluationSheet.all_objects.select_related("project", "team")
+        .filter(public_token=token, status__in=("en_satisfaction", "cloturee"))
+        .first()
+    )
+
+
+def _own_satisfaction(sheet, identity):
+    return (
+        ClientResponse.all_objects.filter(sheet=sheet, phase="satisfaction", respondent_oid=identity.oid)
+        .prefetch_related("answers")
+        .first()
+    )
+
+
+def get_satisfaction_form(*, token, identity):
+    """Seul contenu exposé : titre, intro, nom du projet (ou du groupe) et
+    champs de satisfaction métier, avec la réponse déjà donnée par cette
+    personne. Jamais les champs projet ni les autres réponses."""
+    sheet = _sheet_by_token(token)
+    if sheet is None:
+        return None
+    context = sheet.project.name if sheet.project_id else (sheet.team.name if sheet.team_id else "")
+    if sheet.status != "en_satisfaction":
+        return {"closed": True, "title": sheet.title, "project_name": context}
+    own = _own_satisfaction(sheet, identity)
+    return {
+        "closed": False,
+        "title": sheet.title,
+        "client_intro": sheet.client_intro,
+        "project_name": context,
+        "questions": [public_question(q) for q in sheet_questions(sheet, section="satisfaction_metier")],
+        "answers": {str(a.question_id): a.value for a in own.answers.all()} if own else {},
+    }
+
+
+@transaction.atomic
+def submit_satisfaction(*, token, identity, answers):
+    """Une réponse par personne : un nouvel envoi remplace le précédent.
+    `None` si le lien est inconnu."""
+    sheet = _sheet_by_token(token)
+    if sheet is None:
+        return None
+    if sheet.status != "en_satisfaction":
+        raise SheetClosedError("Ce formulaire n'accepte plus de réponses.")
+    questions = list(sheet_questions(sheet, section="satisfaction_metier"))
+    cleaned = clean_answers(questions, answers or {}, enforce_required=True)
+    response = _own_satisfaction(sheet, identity)
+    if response is None:
+        response = ClientResponse.all_objects.create(
+            sheet=sheet, phase="satisfaction", respondent_name=identity.name, respondent_email=identity.email,
+            respondent_oid=identity.oid,
+        )
+    else:
+        response.respondent_name = identity.name
+        response.respondent_email = identity.email
+        response.save(update_fields=["respondent_name", "respondent_email", "updated_at"])
+    for question in questions:
+        Answer.objects.update_or_create(
+            client_response=response, question=question, defaults={"value": cleaned[str(question.id)]}
+        )
+    return response

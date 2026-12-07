@@ -6,7 +6,9 @@ import { AdministrationPage } from "./features/administration/AdministrationPage
 import { LoginPage } from "./features/auth/LoginPage";
 import { HomePage } from "./features/home/HomePage";
 import { PublicDocsPage } from "./features/docs/PublicDocsPage";
-import { PublicEvaluationPage } from "./features/evaluations/PublicEvaluationPage";
+import { ProjectSheetsPage } from "./features/evaluations/ProjectSheetsPage";
+import { PublicSheetPage } from "./features/evaluations/PublicSheetPage";
+import { getSheetTeams } from "./api/client";
 import { InvitationAcceptPage } from "./features/invitations/InvitationAcceptPage";
 import { ResetPasswordPage } from "./features/auth/ResetPasswordPage";
 import { ProjectDetailView } from "./features/projects/ProjectDetailView";
@@ -38,9 +40,13 @@ const RESET_PASSWORD_PATH_PATTERN = /^\/reset-password\/([^/]+)\/?$/;
 // Le match est fait AVANT toute garde d'authentification (le lecteur n'a pas
 // forcément de compte).
 const PUBLIC_DOCS_PATH_PATTERN = /^\/docs\/([^/]+)\/?$/;
-// Formulaire client d'une fiche d'évaluation (session du 2026-11-13) — 2ᵉ
-// exception au garde-fou de connexion, même traitement que la doc publique.
-const PUBLIC_EVALUATION_PATH_PATTERN = /^\/evaluation\/([^/]+)\/?$/;
+// Formulaires du métier pour les fiches projets (session du 2026-12-07,
+// remplace le formulaire client d'évaluation du 2026-11-13) : `/fiche` pour
+// envoyer une fiche ou suivre les siennes, `/fiche/<jeton>` pour la
+// satisfaction. Hors garde-fou de connexion Awtodo, mais chaque appel exige un
+// jeton Microsoft du tenant (pas de compte Awtodo créé). Les anciens liens
+// `/evaluation/<jeton>` mènent au même formulaire de satisfaction.
+const PUBLIC_SHEET_PATH_PATTERN = /^\/(?:fiche|evaluation)(?:\/([^/]+))?\/?$/;
 
 type Route =
   | { name: "home" }
@@ -49,6 +55,7 @@ type Route =
   | { name: "tasks"; focusTaskId?: string }
   | { name: "incidents"; focusIncidentId?: string }
   | { name: "planning" }
+  | { name: "sheets" }
   | { name: "stats" }
   | { name: "administration" }
   | { name: "login" };
@@ -83,6 +90,8 @@ function breadcrumbItemsFor(
       return [{ label: "Accueil", onClick: handlers.toHome }, { label: "Incidents" }];
     case "planning":
       return [{ label: "Accueil", onClick: handlers.toHome }, { label: "Planning" }];
+    case "sheets":
+      return [{ label: "Accueil", onClick: handlers.toHome }, { label: "Fiches projets" }];
     case "stats":
       return [{ label: "Accueil", onClick: handlers.toHome }, { label: "Statistiques" }];
     case "administration":
@@ -97,6 +106,25 @@ function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [createProjectTrigger, setCreateProjectTrigger] = useState(0);
   const [createIncidentTrigger, setCreateIncidentTrigger] = useState(0);
+  // Menu « Fiches projets » : seulement pour qui suit les fiches d'au moins un
+  // groupe (chef de projet du groupe, administrateur), règle du serveur.
+  const [showSheets, setShowSheets] = useState(false);
+  const currentUserId = currentUser?.id;
+
+  useEffect(() => {
+    if (!currentUserId) return;
+    let cancelled = false;
+    getSheetTeams()
+      .then((teams) => {
+        if (!cancelled) setShowSheets(teams.length > 0);
+      })
+      .catch(() => {
+        if (!cancelled) setShowSheets(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUserId]);
 
   function handleNavigate(view: ViewName, options?: { taskId?: string; incidentId?: string }) {
     if (view === "tasks" && options?.taskId) {
@@ -138,9 +166,9 @@ function App() {
     return <PublicDocsPage token={publicDocsToken} />;
   }
 
-  const publicEvaluationToken = window.location.pathname.match(PUBLIC_EVALUATION_PATH_PATTERN)?.[1];
-  if (publicEvaluationToken) {
-    return <PublicEvaluationPage token={publicEvaluationToken} />;
+  const publicSheetMatch = window.location.pathname.match(PUBLIC_SHEET_PATH_PATTERN);
+  if (publicSheetMatch) {
+    return <PublicSheetPage token={publicSheetMatch[1] ?? null} />;
   }
 
   const invitationToken = window.location.pathname.match(INVITATION_PATH_PATTERN)?.[1];
@@ -230,6 +258,7 @@ function App() {
       onOpenCommandPalette={() => setPaletteOpen(true)}
       onLoginClick={() => setRoute({ name: "login" })}
       showAdministration={showAdministration}
+      showSheets={showSheets}
     >
       <div key={route.name === "project" ? `project-${route.project.id}` : route.name} className="view-transition">
         {route.name === "projects" && (
@@ -246,6 +275,7 @@ function App() {
         {route.name === "incidents" && (
           <IncidentsPage createTrigger={createIncidentTrigger} focusIncidentId={route.focusIncidentId} />
         )}
+        {route.name === "sheets" && <ProjectSheetsPage />}
         {route.name === "stats" && <GlobalStatsPage />}
         {route.name === "administration" && <AdministrationPage />}
       </div>

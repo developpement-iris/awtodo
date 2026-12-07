@@ -17,6 +17,7 @@ interface AppShellProps {
   onOpenCommandPalette: () => void;
   onLoginClick: () => void;
   showAdministration: boolean;
+  showSheets?: boolean;
   children: ReactNode;
 }
 
@@ -30,6 +31,7 @@ export function AppShell({
   onOpenCommandPalette,
   onLoginClick,
   showAdministration,
+  showSheets = false,
   children,
 }: AppShellProps) {
   return (
@@ -43,7 +45,7 @@ export function AppShell({
         onNavigate={onNavigate}
       />
       <Breadcrumb items={breadcrumbItems} />
-      <BinderTabs activeView={activeView} onNavigate={onNavigate} showAdministration={showAdministration} />
+      <BinderTabs activeView={activeView} onNavigate={onNavigate} showAdministration={showAdministration} showSheets={showSheets} />
       <main className="app-shell__content">{children}</main>
     </div>
   );

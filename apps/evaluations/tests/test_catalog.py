@@ -14,7 +14,7 @@ class CatalogSeedingTests(TestCase):
         team = Team.objects.create(name="Dev")
         questions = CatalogQuestion.all_objects.filter(team=team)
         self.assertEqual(questions.count(), len(DEFAULT_CATALOG))
-        self.assertEqual(set(questions.values_list("section", flat=True)), {"client", "interne"})
+        self.assertEqual(set(questions.values_list("section", flat=True)), {"besoin_metier", "besoin_projet", "developpement", "satisfaction_metier", "satisfaction_projet"})
 
     def test_project_without_team_gets_its_own_catalog(self):
         project = make_individual_project()["project"]
@@ -44,7 +44,7 @@ class CatalogServiceTests(TestCase):
         self.admin = self.data["team_admin"]
 
     def _create(self, actor, **overrides):
-        payload = {"section": "client", "label": "Accueil ?", "answer_type": "note_5"}
+        payload = {"section": "satisfaction_metier", "label": "Accueil ?", "answer_type": "note_5"}
         payload.update(overrides)
         return catalog.create_catalog_question(actor=actor, scope=self.team, **payload)
 
@@ -54,7 +54,7 @@ class CatalogServiceTests(TestCase):
     def test_team_admin_creates_question(self):
         question = self._create(self.admin)
         self.assertEqual(question.team, self.team)
-        self.assertEqual(question.position, len([s for s in DEFAULT_CATALOG if s["section"] == "client"]))
+        self.assertEqual(question.position, len([s for s in DEFAULT_CATALOG if s["section"] == "satisfaction_metier"]))
 
     def test_project_manager_is_not_team_admin(self):
         with self.assertRaises(EvaluationPermissionError):
@@ -70,7 +70,7 @@ class CatalogServiceTests(TestCase):
     def test_individual_project_catalog_is_managed_by_its_manager(self):
         perso = make_individual_project()
         question = catalog.create_catalog_question(
-            actor=perso["manager"], scope=perso["project"], section="interne", label="Bilan",
+            actor=perso["manager"], scope=perso["project"], section="satisfaction_projet", label="Bilan",
             answer_type="texte_long",
         )
         self.assertEqual(question.project, perso["project"])
@@ -88,7 +88,7 @@ class CatalogServiceTests(TestCase):
         text = self._create(self.admin, answer_type="texte_court")
         with self.assertRaises(EvaluationValidationError):
             self._create(self.admin, label="Détail", condition_on=text.id, condition_values=["x"])
-        interne = self._create(self.admin, section="interne", answer_type="oui_non", label="Budget ok ?")
+        interne = self._create(self.admin, section="satisfaction_projet", answer_type="oui_non", label="Budget ok ?")
         with self.assertRaises(EvaluationValidationError):
             self._create(self.admin, label="Détail", condition_on=interne.id, condition_values=["oui"])
 
@@ -136,7 +136,7 @@ class CatalogServiceTests(TestCase):
             )
 
     def test_move_swaps_positions_within_section(self):
-        first, second = list(catalog.get_catalog(self.team, section="client"))[:2]
+        first, second = list(catalog.get_catalog(self.team, section="satisfaction_metier"))[:2]
         catalog.move_catalog_question(actor=self.admin, question=second, direction="up")
-        ordered = list(catalog.get_catalog(self.team, section="client"))
+        ordered = list(catalog.get_catalog(self.team, section="satisfaction_metier"))
         self.assertEqual([ordered[0].pk, ordered[1].pk], [second.pk, first.pk])

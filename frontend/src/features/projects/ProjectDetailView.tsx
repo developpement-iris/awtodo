@@ -43,7 +43,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "maintenance", label: "Incidents" },
   { id: "planification", label: "Planification" },
   { id: "documentation", label: "Documentation" },
-  { id: "evaluations", label: "Évaluations" },
+  { id: "evaluations", label: "Fiches" },
   { id: "communication", label: "Communication" },
   { id: "stats", label: "Statistiques" },
   { id: "budgeting", label: "Budgétisation" },

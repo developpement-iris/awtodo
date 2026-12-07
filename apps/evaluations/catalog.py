@@ -42,27 +42,35 @@ def _scope_filter_by_id(scope):
 
 
 def seed_default_catalog(scope, question_model=CatalogQuestion):
-    """Idempotent : rien si la portée a déjà au moins une question (même
-    archivée). `question_model` permet l'appel depuis une migration de données.
+    """Idempotent, section par section : une section qui a déjà au moins un
+    champ (même archivé) n'est pas touchée. Les portées nées avant les fiches
+    projets (2026-12-07) reçoivent ainsi les phases Besoin et Développement
+    sans que leurs questions de satisfaction soient dupliquées.
+    `question_model` permet l'appel depuis une migration de données.
     `_default_manager` = `all_objects` au runtime (`default_manager_name`), et
     le seul manager disponible sur un modèle historique."""
     manager = question_model._default_manager
-    if manager.filter(**_scope_filter_by_id(scope)).exists():
-        return
-    created = [
-        manager.create(
-            section=spec["section"],
+    scope_kwargs = _scope_filter_by_id(scope)
+    filled = set(manager.filter(**scope_kwargs).values_list("section", flat=True))
+    created = {}
+    positions = {}
+    for index, spec in enumerate(DEFAULT_CATALOG):
+        section = spec["section"]
+        if section in filled:
+            continue
+        created[index] = manager.create(
+            section=section,
             label=spec["label"],
+            help_text=spec.get("help_text", ""),
             answer_type=spec["answer_type"],
             options=list(spec.get("options", [])),
             required=spec.get("required", False),
-            position=index,
-            **_scope_filter_by_id(scope),
+            position=positions.setdefault(section, 0),
+            **scope_kwargs,
         )
-        for index, spec in enumerate(DEFAULT_CATALOG)
-    ]
+        positions[section] += 1
     for index, spec in enumerate(DEFAULT_CATALOG):
-        if "condition" in spec:
+        if index in created and "condition" in spec:
             target_index, values = spec["condition"]
             question = created[index]
             question.condition_on = created[target_index]

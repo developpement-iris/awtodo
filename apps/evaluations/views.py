@@ -8,10 +8,10 @@ from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
-from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
 from apps.accounts.models import Team
+from apps.accounts.sso import MicrosoftTokenError, verify_microsoft_id_token
 from apps.projects.models import Project
 from apps.projects.services import accessible_projects
 
@@ -20,15 +20,26 @@ from .answers import AnswerError
 from .definitions import EvaluationPermissionError, EvaluationValidationError
 from .models import CatalogQuestion, ClientResponse, EvaluationSheet, SheetQuestion
 from .throttles import EvaluationSubmitThrottle
-from .schema import catalog_schema, public_get_schema, public_submit_schema, sheet_schema
+from .schema import (
+    catalog_schema,
+    public_mine_schema,
+    public_need_form_schema,
+    public_need_submit_schema,
+    public_satisfaction_get_schema,
+    public_satisfaction_submit_schema,
+    sheet_schema,
+)
 from .serializers import (
     AnswersSerializer,
+    CreateProjectFromSheetSerializer,
+    LinkProjectSerializer,
     ResponseItemSerializer,
+    RejectSerializer,
     SheetResultsSerializer,
     CatalogQuestionCreateSerializer,
     CatalogQuestionSerializer,
     MoveSerializer,
-    PublicSubmitSerializer,
+    PublicNeedSubmitSerializer,
     QuestionDefinitionInputSerializer,
     QuestionDefinitionUpdateSerializer,
     SheetCreateSerializer,
@@ -131,7 +142,7 @@ class SheetViewSet(EvaluationErrorsMixin, viewsets.GenericViewSet):
     """Fiches d'évaluation d'un projet. Toutes les règles d'accès vivent dans
     `services` : un objet hors de portée donne 403, comme le catalogue."""
 
-    queryset = EvaluationSheet.all_objects.select_related("project")
+    queryset = EvaluationSheet.all_objects.select_related("project", "project__team", "team")
     serializer_class = SheetDetailSerializer
 
     def _detail(self, sheet, status_code=200):
@@ -144,23 +155,45 @@ class SheetViewSet(EvaluationErrorsMixin, viewsets.GenericViewSet):
         except (ValueError, ValidationError):
             raise Http404
 
-    def list(self, request):
-        project_id = request.query_params.get("project")
-        if not project_id:
-            raise EvaluationValidationError("Paramètre `project` requis.")
+    @staticmethod
+    def _get(model_qs, pk, message):
         try:
-            project = get_object_or_404(Project.all_objects, pk=project_id)
+            return get_object_or_404(model_qs, pk=pk)
         except (ValueError, ValidationError):
-            raise EvaluationValidationError("Projet invalide.")
-        sheets = services.list_sheets(actor=request.user, project=project)
+            raise EvaluationValidationError(message)
+
+    def list(self, request):
+        """Bibliothèque : `project` (fiches d'un projet), sinon toutes les
+        fiches visibles ; filtres `team`, `status` (répétable ou séparé par
+        des virgules) et `q` (titre, émetteur)."""
+        params = request.query_params
+        project = team = None
+        if params.get("project"):
+            project = self._get(Project.all_objects, params["project"], "Projet invalide.")
+        if params.get("team"):
+            team = self._get(Team.all_objects, params["team"], "Groupe invalide.")
+        statuses = [v for raw in params.getlist("status") for v in raw.split(",") if v]
+        sheets = services.list_sheets(
+            actor=request.user, project=project, team=team, statuses=statuses, search=(params.get("q") or "").strip()
+        )
         return Response(SheetSummarySerializer(sheets, many=True).data)
+
+    @action(detail=False, methods=["get"])
+    def teams(self, request):
+        """Groupes dont l'utilisateur suit les fiches, et s'il en gère les champs."""
+        return Response([
+            {"id": str(t.id), "name": t.name, "can_manage_catalog": catalog.can_manage_catalog(request.user, t)}
+            for t in services.handled_teams(request.user)
+        ])
 
     def create(self, request):
         serializer = SheetCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = dict(serializer.validated_data)
-        project = get_object_or_404(Project.all_objects, pk=data.pop("project"))
-        sheet = services.create_sheet(actor=request.user, project=project, **data)
+        project_id, team_id = data.pop("project"), data.pop("team")
+        project = self._get(Project.all_objects, project_id, "Projet invalide.") if project_id else None
+        team = self._get(Team.all_objects, team_id, "Groupe invalide.") if team_id else None
+        sheet = services.create_sheet(actor=request.user, project=project, team=team, **data)
         return self._detail(sheet, status_code=201)
 
     def retrieve(self, request, pk=None):
@@ -211,20 +244,40 @@ class SheetViewSet(EvaluationErrorsMixin, viewsets.GenericViewSet):
         return self._detail(fn(actor=self.request.user, sheet=self.get_object()))
 
     @action(detail=True, methods=["post"])
-    def open(self, request, pk=None):
-        return self._lifecycle(services.open_sheet)
-
-    @action(detail=True, methods=["post"])
-    def close(self, request, pk=None):
-        return self._lifecycle(services.close_sheet)
+    def advance(self, request, pk=None):
+        return self._lifecycle(services.advance_sheet)
 
     @action(detail=True, methods=["post"])
     def reopen(self, request, pk=None):
         return self._lifecycle(services.reopen_sheet)
 
     @action(detail=True, methods=["post"])
+    def reject(self, request, pk=None):
+        serializer = RejectSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        sheet = services.reject_sheet(
+            actor=request.user, sheet=self.get_object(), reason=serializer.validated_data["reason"]
+        )
+        return self._detail(sheet)
+
+    @action(detail=True, methods=["post"])
     def archive(self, request, pk=None):
         return self._lifecycle(services.archive_sheet)
+
+    @action(detail=True, methods=["post"], url_path="link-project")
+    def link_project(self, request, pk=None):
+        serializer = LinkProjectSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        project = self._get(Project.all_objects, serializer.validated_data["project"], "Projet invalide.")
+        return self._detail(services.link_project(actor=request.user, sheet=self.get_object(), project=project))
+
+    @action(detail=True, methods=["post"], url_path="create-project")
+    def create_project(self, request, pk=None):
+        serializer = CreateProjectFromSheetSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        sheet = self.get_object()
+        services.create_project_from_sheet(actor=request.user, sheet=sheet, name=serializer.validated_data["name"])
+        return self._detail(sheet, status_code=201)
 
     @action(detail=True, methods=["post"], url_path="rotate-link")
     def rotate_link(self, request, pk=None):
@@ -274,7 +327,7 @@ class SheetViewSet(EvaluationErrorsMixin, viewsets.GenericViewSet):
         sheet = services.get_sheet(actor=request.user, sheet=self.get_object())
         header, rows = results.export_csv_rows(sheet)
         response = HttpResponse(content_type="text/csv; charset=utf-8")
-        response["Content-Disposition"] = f'attachment; filename="evaluation-{slugify(sheet.title) or sheet.id}.csv"'
+        response["Content-Disposition"] = f'attachment; filename="fiche-{slugify(sheet.title) or sheet.id}.csv"'
         response.write("\ufeff")  # BOM : accents corrects à l'ouverture dans Excel
         writer = csv.writer(response, delimiter=";")
         writer.writerow(header)
@@ -282,34 +335,94 @@ class SheetViewSet(EvaluationErrorsMixin, viewsets.GenericViewSet):
         return response
 
 
-class PublicEvaluationView(EvaluationErrorsMixin, APIView):
-    """Formulaire client public — 2ᵉ exception au garde-fou « connexion
-    obligatoire » (CLAUDE.md > Stack technique > Auth). N'expose que les
-    questions client d'une fiche ouverte."""
+ID_TOKEN_HEADER = "HTTP_X_MICROSOFT_ID_TOKEN"
+
+
+class MetierAccessMixin(EvaluationErrorsMixin):
+    """Formulaires du métier (2026-12-07) — 3ᵉ exception au garde-fou
+    « connexion Awtodo obligatoire » (CLAUDE.md > Stack technique > Auth).
+    Pas de compte Awtodo, mais jamais anonyme : chaque appel porte un jeton
+    d'identité Microsoft du tenant (en-tête `X-Microsoft-Id-Token`), vérifié
+    ici ; seuls le nom, l'email et l'`oid` en sont gardés."""
 
     authentication_classes = []
     permission_classes = [AllowAny]
+    # Pas de limite par IP sur la lecture : tout le réseau de l'entreprise
+    # peut sortir par la même adresse. Les envois ont leur propre limite.
+    throttle_classes = []
 
-    @public_get_schema
+    def identity(self, request):
+        token = request.META.get(ID_TOKEN_HEADER, "").strip()
+        if not token:
+            raise _Unauthorized("Connectez-vous avec votre compte Microsoft Répar'stores.")
+        try:
+            claims = verify_microsoft_id_token(token)
+        except MicrosoftTokenError as exc:
+            raise _Unauthorized(str(exc)) from exc
+        return services.MetierIdentity.from_claims(claims)
+
+    def handle_exception(self, exc):
+        if isinstance(exc, _Unauthorized):
+            return Response({"detail": str(exc)}, status=status.HTTP_401_UNAUTHORIZED)
+        return super().handle_exception(exc)
+
+
+class _Unauthorized(Exception):
+    pass
+
+
+class _SubmitThrottled:
+    throttle_classes = [EvaluationSubmitThrottle]
+    throttle_scope = "evaluation_submit"
+
+
+class PublicNeedFormView(MetierAccessMixin, APIView):
+    @public_need_form_schema
+    def get(self, request):
+        self.identity(request)
+        return Response(services.public_need_form(request.query_params.get("team")))
+
+
+class PublicNeedSubmitView(_SubmitThrottled, MetierAccessMixin, APIView):
+    @public_need_submit_schema
+    def post(self, request):
+        identity = self.identity(request)
+        serializer = PublicNeedSubmitSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        sheet = services.submit_need(
+            identity=identity, team_id=data["team"], title=data["title"], answers=data["answers"]
+        )
+        return Response({"id": str(sheet.id), "detail": "Merci, votre fiche a bien été envoyée."}, status=201)
+
+
+class PublicMySheetsView(MetierAccessMixin, APIView):
+    @public_mine_schema
+    def get(self, request):
+        return Response(services.my_sheets(self.identity(request)))
+
+
+class PublicSatisfactionView(_SubmitThrottled, MetierAccessMixin, APIView):
+    def get_throttles(self):
+        # Seul l'envoi est limité ; la lecture du formulaire ne l'est pas.
+        return super().get_throttles() if self.request.method == "POST" else []
+
+    @public_satisfaction_get_schema
     def get(self, request, token):
-        data = services.get_public_sheet(token)
+        data = services.get_satisfaction_form(token=token, identity=self.identity(request))
         if data is None:
             raise Http404
         return Response(data)
 
-
-class PublicEvaluationSubmitView(EvaluationErrorsMixin, APIView):
-    authentication_classes = []
-    permission_classes = [AllowAny]
-    throttle_classes = [AnonRateThrottle, EvaluationSubmitThrottle]
-    throttle_scope = "evaluation_submit"
-
-    @public_submit_schema
+    @public_satisfaction_submit_schema
     def post(self, request, token):
-        serializer = PublicSubmitSerializer(data=request.data)
+        identity = self.identity(request)
+        serializer = AnswersSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         try:
-            response = services.submit_client_response(token=token, **serializer.validated_data)
+            response = services.submit_satisfaction(
+                token=token, identity=identity, answers=serializer.validated_data["answers"]
+            )
         except services.SheetClosedError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_410_GONE)
         if response is None:

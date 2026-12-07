@@ -1,4 +1,4 @@
-import { AlertTriangle, BarChart3, CalendarDays, FolderKanban, ListChecks, ShieldCheck } from "lucide-react";
+import { AlertTriangle, BarChart3, CalendarDays, ClipboardList, FolderKanban, ListChecks, ShieldCheck } from "lucide-react";
 import type { ViewName } from "../types/navigation";
 import "./BinderTabs.css";
 
@@ -6,6 +6,7 @@ interface BinderTabsProps {
   activeView: ViewName | null;
   onNavigate: (view: ViewName) => void;
   showAdministration: boolean;
+  showSheets?: boolean;
 }
 
 const NAV_ITEMS: { view: ViewName; label: string; Icon: typeof FolderKanban }[] = [
@@ -16,10 +17,13 @@ const NAV_ITEMS: { view: ViewName; label: string; Icon: typeof FolderKanban }[] 
   { view: "stats", label: "Statistiques", Icon: BarChart3 },
 ];
 
-export function BinderTabs({ activeView, onNavigate, showAdministration }: BinderTabsProps) {
+const SHEETS_ITEM = { view: "sheets" as ViewName, label: "Fiches projets", Icon: ClipboardList };
+
+export function BinderTabs({ activeView, onNavigate, showAdministration, showSheets = false }: BinderTabsProps) {
+  const base = showSheets ? [...NAV_ITEMS.slice(0, 4), SHEETS_ITEM, ...NAV_ITEMS.slice(4)] : NAV_ITEMS;
   const items = showAdministration
-    ? [...NAV_ITEMS, { view: "administration" as ViewName, label: "Administration", Icon: ShieldCheck }]
-    : NAV_ITEMS;
+    ? [...base, { view: "administration" as ViewName, label: "Administration", Icon: ShieldCheck }]
+    : base;
 
   return (
     <div className="binder-tabs" role="tablist" aria-label="Navigation principale">

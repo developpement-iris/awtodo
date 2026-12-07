@@ -1,4 +1,11 @@
-import type { EvaluationAnswerType, EvaluationAnswerValue, EvaluationQuestion } from "../../types/watodo";
+import type {
+  EvaluationAnswerType,
+  EvaluationAnswerValue,
+  EvaluationQuestion,
+  EvaluationSection,
+  EvaluationSheetStatus,
+} from "../../types/watodo";
+import type { Tone } from "../../lib/badges";
 
 export const ANSWER_TYPE_LABELS: Record<EvaluationAnswerType, string> = {
   note_5: "Note de 1 à 5",
@@ -13,7 +20,48 @@ export const ANSWER_TYPE_LABELS: Record<EvaluationAnswerType, string> = {
 export const CONDITIONABLE_TYPES: EvaluationAnswerType[] = ["oui_non", "choix_unique"];
 export const CHOICE_TYPES: EvaluationAnswerType[] = ["choix_unique", "choix_multiple"];
 
-export const SECTION_LABELS = { client: "Satisfaction client", interne: "Évaluation chef de projet" } as const;
+export const SECTION_LABELS: Record<EvaluationSection, string> = {
+  besoin_metier: "Besoin — rempli par le métier",
+  besoin_projet: "Besoin — complété par le projet",
+  developpement: "Développement — rempli par le projet",
+  satisfaction_metier: "Satisfaction — remplie par le métier",
+  satisfaction_projet: "Satisfaction — remplie par le projet",
+};
+
+export const SECTIONS: EvaluationSection[] = [
+  "besoin_metier",
+  "besoin_projet",
+  "developpement",
+  "satisfaction_metier",
+  "satisfaction_projet",
+];
+
+export const PROJET_SECTIONS: EvaluationSection[] = ["besoin_projet", "developpement", "satisfaction_projet"];
+
+export type SheetPhase = "besoin" | "developpement" | "satisfaction";
+
+export const PHASES: { id: SheetPhase; label: string; metier?: EvaluationSection; projet: EvaluationSection }[] = [
+  { id: "besoin", label: "Besoin", metier: "besoin_metier", projet: "besoin_projet" },
+  { id: "developpement", label: "Développement", projet: "developpement" },
+  { id: "satisfaction", label: "Satisfaction", metier: "satisfaction_metier", projet: "satisfaction_projet" },
+];
+
+
+export const SHEET_STATUS: Record<EvaluationSheetStatus, { label: string; tone: Tone }> = {
+  soumise: { label: "Soumise", tone: "taskAssigned" },
+  en_developpement: { label: "En développement", tone: "taskInProgress" },
+  en_satisfaction: { label: "En satisfaction", tone: "positive" },
+  cloturee: { label: "Clôturée", tone: "neutral" },
+  rejetee: { label: "Rejetée", tone: "neutral" },
+  archivee: { label: "Archivée", tone: "neutral" },
+};
+
+/** Phase atteinte par une fiche, pour le fil d'étapes. */
+export function reachedPhaseIndex(status: EvaluationSheetStatus): number {
+  if (status === "soumise" || status === "rejetee") return 0;
+  if (status === "en_developpement") return 1;
+  return 2;
+}
 
 export function isEmptyAnswer(value: EvaluationAnswerValue | undefined): boolean {
   return value === null || value === undefined || value === "" || (Array.isArray(value) && value.length === 0);

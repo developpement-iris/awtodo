@@ -110,12 +110,13 @@ function SummaryCard({ question, summary }: { question: EvaluationQuestion; summ
 
 interface SheetResultsProps {
   sheet: EvaluationSheetDetail;
-  projectName: string;
   onChanged: () => void;
   onGoToInternal: () => void;
 }
 
-export function SheetResults({ sheet, projectName, onChanged, onGoToInternal }: SheetResultsProps) {
+/** Phase satisfaction d'une fiche : synthèse des réponses du métier, champs
+ * de satisfaction de l'équipe projet, réponses individuelles. */
+export function SheetResults({ sheet, onChanged, onGoToInternal }: SheetResultsProps) {
   const { showToast } = useToast();
   const [results, setResults] = useState<EvaluationResults | null>(null);
   const [responses, setResponses] = useState<EvaluationClientResponse[]>([]);
@@ -129,7 +130,7 @@ export function SheetResults({ sheet, projectName, onChanged, onGoToInternal }: 
     Promise.all([getEvaluationResults(sheet.id), getEvaluationResponses(sheet.id)])
       .then(([nextResults, nextResponses]) => {
         setResults(nextResults);
-        setResponses(nextResponses);
+        setResponses(nextResponses.filter((response) => response.phase === "satisfaction"));
         setError(null);
       })
       .catch((err) => setError(err instanceof Error ? err.message : "Impossible de charger les résultats."));
@@ -140,8 +141,8 @@ export function SheetResults({ sheet, projectName, onChanged, onGoToInternal }: 
   }, [load]);
 
   const questionsById = new Map(sheet.questions.map((question) => [question.id, question]));
-  const clientQuestions = sheet.questions.filter((question) => question.section === "client" && question.status === "active");
-  const internalQuestions = sheet.questions.filter((question) => question.section === "interne" && question.status === "active");
+  const clientQuestions = sheet.questions.filter((question) => question.section === "satisfaction_metier" && question.status === "active");
+  const internalQuestions = sheet.questions.filter((question) => question.section === "satisfaction_projet" && question.status === "active");
   const internalVisible = visibleQuestionIds(internalQuestions, sheet.internal.answers);
   const internalFilled = internalQuestions.some((question) => {
     const value = sheet.internal.answers[question.id];
@@ -162,7 +163,8 @@ export function SheetResults({ sheet, projectName, onChanged, onGoToInternal }: 
     const { response, action } = confirm;
     setConfirm(null);
     try {
-      setResponses(await setEvaluationResponseStatus(sheet.id, response.id, action));
+      const all = await setEvaluationResponseStatus(sheet.id, response.id, action);
+      setResponses(all.filter((item) => item.phase === "satisfaction"));
       setResults(await getEvaluationResults(sheet.id));
       showToast(action === "discard" ? "Réponse écartée." : "Réponse rétablie.");
       onChanged();
@@ -178,28 +180,26 @@ export function SheetResults({ sheet, projectName, onChanged, onGoToInternal }: 
     <div className="sheet-results">
       <div className="sheet-results__head">
         <div className="sheet-results__stat">
-          <StatCard icon={MessageSquareText} tone="neutral" value={results.response_count} label="Réponses reçues" />
+          <StatCard icon={MessageSquareText} tone="neutral" value={results.response_count} label="Réponses du métier" />
         </div>
         <div className="sheet-results__exports">
           <button type="button" onClick={() => void handleExport()}>
             <Download size={14} strokeWidth={1.75} aria-hidden="true" />
             Exporter en CSV
           </button>
-          <button type="button" onClick={() => setPrinting(kept)} disabled={kept.length === 0 && !internalFilled}>
+          <button type="button" onClick={() => setPrinting(kept)}>
             <Printer size={14} strokeWidth={1.75} aria-hidden="true" />
             Exporter en PDF
           </button>
         </div>
       </div>
-      <p className="evaluations-tab__muted">
-        Le PDF contient un document par client, avec ses réponses puis l'évaluation chef de projet. Dans la fenêtre
-        d'impression, choisissez « Enregistrer au format PDF ».
-      </p>
 
       <section className="sheet-results__section">
-        <h4>Satisfaction client</h4>
-        {results.response_count === 0 && sheet.status === "brouillon" ? (
-          <p className="evaluations-tab__muted">Ouvrez la fiche et envoyez le lien au client pour recevoir des réponses.</p>
+        <h4>Satisfaction du métier</h4>
+        {results.response_count === 0 && sheet.status !== "en_satisfaction" && sheet.status !== "cloturee" ? (
+          <p className="evaluations-tab__muted">
+            Passez la fiche en satisfaction pour envoyer le formulaire au métier.
+          </p>
         ) : (
           <div className="sheet-results__grid">
             {results.client.map((item) => {
@@ -211,7 +211,7 @@ export function SheetResults({ sheet, projectName, onChanged, onGoToInternal }: 
       </section>
 
       <section className="sheet-results__section">
-        <h4>Évaluation chef de projet</h4>
+        <h4>Satisfaction de l'équipe projet</h4>
         {internalFilled ? (
           <dl className="sheet-results__internal">
             {internalQuestions
@@ -227,7 +227,7 @@ export function SheetResults({ sheet, projectName, onChanged, onGoToInternal }: 
           <p className="evaluations-tab__muted">
             Pas encore remplie.{" "}
             <button type="button" className="sheet-results__link" onClick={onGoToInternal}>
-              Remplir l'évaluation chef de projet
+              Remplir dans l'onglet Fiche
             </button>
           </p>
         )}
@@ -253,7 +253,7 @@ export function SheetResults({ sheet, projectName, onChanged, onGoToInternal }: 
                     >
                       <ChevronDown size={14} strokeWidth={1.75} className={open ? "is-open" : undefined} aria-hidden="true" />
                       <strong>{response.respondent_name}</strong>
-                      <span>{DATE_TIME.format(new Date(response.created_at))}</span>
+                      <span>{DATE_TIME.format(new Date(response.updated_at))}</span>
                       {response.status === "ecartee" && <em>écartée</em>}
                     </button>
                     <div className="sheet-results__response-actions">
@@ -310,7 +310,7 @@ export function SheetResults({ sheet, projectName, onChanged, onGoToInternal }: 
       )}
 
       {printing && (
-        <SheetPrintView sheet={sheet} projectName={projectName} responses={printing} onDone={() => setPrinting(null)} />
+        <SheetPrintView sheet={sheet} responses={printing} onDone={() => setPrinting(null)} />
       )}
     </div>
   );

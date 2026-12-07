@@ -326,6 +326,16 @@ def can_manage_team_communication(user, project):
     return _check(_ensure_can_manage_team_communication, user, project)
 
 
+def _can_handle_project_sheets(user, project):
+    if is_project_manager(user, project) or is_organisation_admin(user, project.organisation):
+        return True
+    if not project.team_id or not getattr(user, "is_authenticated", False):
+        return False
+    return can_manage_team(user, project.team) or ProjectMembership.objects.filter(
+        project__team_id=project.team_id, user=user, status="active", role="chef_de_projet"
+    ).exists()
+
+
 def get_project_permissions(user, project):
     return {
         # `false` pour un membre `lecteur` : le frontend s'en sert pour masquer
@@ -349,14 +359,12 @@ def get_project_permissions(user, project):
         # Historique d'activité (session du 2026-09-29) — réservé au chef de
         # projet, comme demandé explicitement (pas les membres/lecteurs).
         "can_view_history": is_project_manager(user, project),
-        # Fiches d'évaluation (session du 2026-11-13) : gestion par le chef de
-        # projet ; consultation aussi par les admins du groupe et de
-        # l'organisation. Miroir de `apps.evaluations.services.can_view_sheets`,
+        # Fiches projets (2026-12-07, ex-évaluations) : chefs de ce projet,
+        # chefs de projet du groupe, admins du groupe et de l'organisation.
+        # Miroir de `apps.evaluations.services.can_manage_project_sheets`,
         # dupliqué à dessein : `projects` ne doit pas importer `evaluations`.
-        "can_manage_evaluations": is_project_manager(user, project),
-        "can_view_evaluations": is_project_manager(user, project)
-        or is_organisation_admin(user, project.organisation)
-        or bool(project.team_id and can_manage_team(user, project.team)),
+        "can_manage_evaluations": _can_handle_project_sheets(user, project),
+        "can_view_evaluations": _can_handle_project_sheets(user, project),
     }
 
 

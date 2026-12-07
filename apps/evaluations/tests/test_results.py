@@ -9,7 +9,7 @@ from apps.evaluations.definitions import EvaluationPermissionError, EvaluationVa
 from apps.evaluations.models import CatalogQuestion
 from apps.projects.models import Project, ProjectMembership
 
-from .factories import make_team_project, make_user
+from .factories import make_team_project, make_user, open_satisfaction, submit_response
 
 
 def q(answer_type, options=()):
@@ -20,7 +20,7 @@ CLIENT_VALUES = {"note_5": 5, "nps_10": 10, "oui_non": "oui", "texte_long": "ok"
 
 
 def client_answers(sheet, values=CLIENT_VALUES):
-    return {str(x.id): values[x.answer_type] for x in services.sheet_questions(sheet, section="client")}
+    return {str(x.id): values[x.answer_type] for x in services.sheet_questions(sheet, section="satisfaction_metier")}
 
 
 class SummarizeTests(SimpleTestCase):
@@ -62,12 +62,13 @@ class InternalAndResultsTests(TestCase):
         self.realisation = services.sheet_questions(self.sheet).get(label="Le projet a été réalisé")
         self.presta = services.sheet_questions(self.sheet).get(label="Nom du prestataire")
 
-    def test_internal_requires_open_sheet(self):
+    def test_internal_refused_once_the_sheet_is_rejected(self):
+        services.reject_sheet(actor=self.manager, sheet=self.sheet, reason="Doublon")
         with self.assertRaises(EvaluationValidationError):
             services.save_internal_evaluation(actor=self.manager, sheet=self.sheet, answers={})
 
     def test_internal_save_is_partial_and_overwrites(self):
-        services.open_sheet(actor=self.manager, sheet=self.sheet)
+        open_satisfaction(actor=self.manager, sheet=self.sheet)
         services.save_internal_evaluation(
             actor=self.manager,
             sheet=self.sheet,
@@ -82,42 +83,46 @@ class InternalAndResultsTests(TestCase):
         self.assertEqual(answers[str(self.realisation.id)], "En interne")
         self.assertIsNone(answers[str(self.presta.id)])  # masquée par la condition
 
-    def test_only_managers_fill_internal_part(self):
-        services.open_sheet(actor=self.manager, sheet=self.sheet)
+    def test_project_members_cannot_fill_internal_part(self):
+        open_satisfaction(actor=self.manager, sheet=self.sheet)
         with self.assertRaises(EvaluationPermissionError):
-            services.save_internal_evaluation(actor=self.data["team_admin"], sheet=self.sheet, answers={})
+            services.save_internal_evaluation(actor=self.data["member"], sheet=self.sheet, answers={})
 
     def test_discarded_responses_leave_results_and_export(self):
-        services.open_sheet(actor=self.manager, sheet=self.sheet)
+        open_satisfaction(actor=self.manager, sheet=self.sheet)
         answers = client_answers(self.sheet)
-        kept = services.submit_client_response(token=self.sheet.public_token, respondent_name="A", answers=answers)
-        spam = services.submit_client_response(token=self.sheet.public_token, respondent_name="B", answers=answers)
+        kept = submit_response(token=self.sheet.public_token, respondent_name="A", answers=answers)
+        spam = submit_response(token=self.sheet.public_token, respondent_name="B", answers=answers)
         services.discard_response(actor=self.manager, response=spam)
         self.assertEqual(results.sheet_results(self.sheet)["response_count"], 1)
         header, rows = results.export_csv_rows(self.sheet)
-        self.assertEqual([row[1] for row in rows], ["A"])
-        self.assertIn("Chef de projet — Le projet a été réalisé", header)
+        respondent = header.index("Répondant")
+        self.assertEqual([row[respondent] for row in rows], ["A"])
+        self.assertIn("Satisfaction — projet — Le projet a été réalisé", header)
         services.restore_response(actor=self.manager, response=spam)
         self.assertEqual(results.sheet_results(self.sheet)["response_count"], 2)
         self.assertEqual(kept.status, "retenue")
 
     def test_export_without_client_response_keeps_internal_part(self):
-        services.open_sheet(actor=self.manager, sheet=self.sheet)
+        open_satisfaction(actor=self.manager, sheet=self.sheet)
         services.save_internal_evaluation(
             actor=self.manager, sheet=self.sheet, answers={str(self.realisation.id): "En interne"}
         )
-        _, rows = results.export_csv_rows(self.sheet)
+        header, rows = results.export_csv_rows(self.sheet)
         self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0][1], "(aucune réponse client)")
+        self.assertEqual(rows[0][header.index("Répondant")], "")
         self.assertIn("En interne", rows[0])
 
-    def test_export_empty_sheet_has_no_rows(self):
-        services.open_sheet(actor=self.manager, sheet=self.sheet)
-        self.assertEqual(results.export_csv_rows(self.sheet)[1], [])
+    def test_export_empty_sheet_has_one_summary_row(self):
+        open_satisfaction(actor=self.manager, sheet=self.sheet)
+        header, rows = results.export_csv_rows(self.sheet)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][:2], ["Bilan", "En satisfaction"])
+        self.assertEqual(len(rows[0]), len(header))
 
     def test_results_summarize_client_questions(self):
-        services.open_sheet(actor=self.manager, sheet=self.sheet)
-        services.submit_client_response(
+        open_satisfaction(actor=self.manager, sheet=self.sheet)
+        submit_response(
             token=self.sheet.public_token, respondent_name="A", answers=client_answers(self.sheet)
         )
         data = results.sheet_results(self.sheet)
@@ -135,7 +140,7 @@ class ExistingProjectsTests(TestCase):
         CatalogQuestion.all_objects.filter(team=data["team"]).delete()
         sheet = services.create_sheet(actor=data["manager"], project=data["project"], title="Bilan")
         self.assertTrue(get_catalog(data["team"]).exists())
-        self.assertTrue(services.sheet_questions(sheet, section="client").exists())
+        self.assertTrue(services.sheet_questions(sheet, section="satisfaction_metier").exists())
 
     def test_converted_project_uses_its_group_catalog(self):
         data = make_team_project("Converti")
@@ -156,10 +161,10 @@ class EvaluationInsightsTests(TestCase):
         manager = data["manager"]
         for title in ("Vague 1", "Vague 2"):
             sheet = services.create_sheet(actor=manager, project=data["project"], title=title)
-            services.add_sheet_question(actor=manager, sheet=sheet, section="client", label="Perso", answer_type="note_5")
-            services.open_sheet(actor=manager, sheet=sheet)
+            services.add_sheet_question(actor=manager, sheet=sheet, section="satisfaction_metier", label="Perso", answer_type="note_5")
+            open_satisfaction(actor=manager, sheet=sheet)
             values = {"note_5": 4, "nps_10": 10, "oui_non": "oui", "texte_long": "ok"}
-            services.submit_client_response(
+            submit_response(
                 token=sheet.public_token, respondent_name="A", answers=client_answers(sheet, values)
             )
         insights = results.evaluation_insights([data["project"].id])
@@ -173,8 +178,8 @@ class EvaluationInsightsTests(TestCase):
     def test_discarded_responses_are_excluded(self):
         data = make_team_project()
         sheet = services.create_sheet(actor=data["manager"], project=data["project"], title="Vague")
-        services.open_sheet(actor=data["manager"], sheet=sheet)
-        response = services.submit_client_response(
+        open_satisfaction(actor=data["manager"], sheet=sheet)
+        response = submit_response(
             token=sheet.public_token, respondent_name="Spam", answers=client_answers(sheet)
         )
         services.discard_response(actor=data["manager"], response=response)
@@ -187,7 +192,7 @@ class ResultsApiTests(APITestCase):
     def setUp(self):
         self.data = make_team_project()
         self.sheet = services.create_sheet(actor=self.data["manager"], project=self.data["project"], title="Bilan")
-        services.open_sheet(actor=self.data["manager"], sheet=self.sheet)
+        open_satisfaction(actor=self.data["manager"], sheet=self.sheet)
         self.url = f"/api/v1/evaluations/sheets/{self.sheet.id}/"
         self.realisation = services.sheet_questions(self.sheet).get(label="Le projet a été réalisé")
 
@@ -200,10 +205,11 @@ class ResultsApiTests(APITestCase):
         self.assertEqual(r.data["internal"]["answers"][str(self.realisation.id)], "En interne")
         self.assertIsNotNone(r.data["internal"]["updated_by"])
 
-    def test_team_admin_cannot_save_internal_part(self):
+    def test_team_admin_saves_internal_part_member_cannot(self):
         self.client.force_authenticate(self.data["team_admin"])
-        r = self.client.put(f"{self.url}internal/", {"answers": {}}, format="json")
-        self.assertEqual(r.status_code, 403)
+        self.assertEqual(self.client.put(f"{self.url}internal/", {"answers": {}}, format="json").status_code, 200)
+        self.client.force_authenticate(self.data["member"])
+        self.assertEqual(self.client.put(f"{self.url}internal/", {"answers": {}}, format="json").status_code, 403)
 
     def test_team_admin_reads_results(self):
         self.client.force_authenticate(self.data["team_admin"])
@@ -216,7 +222,7 @@ class ResultsApiTests(APITestCase):
         self.assertEqual(self.client.get(f"{self.url}results/").status_code, 403)
 
     def test_export_csv(self):
-        services.submit_client_response(
+        submit_response(
             token=self.sheet.public_token, respondent_name="Client A", answers=client_answers(self.sheet)
         )
         self.client.force_authenticate(self.data["manager"])
@@ -227,7 +233,7 @@ class ResultsApiTests(APITestCase):
         self.assertIn("Répondant", first_line)
 
     def test_discard_and_restore_response(self):
-        response = services.submit_client_response(
+        response = submit_response(
             token=self.sheet.public_token, respondent_name="Spam", answers=client_answers(self.sheet)
         )
         self.client.force_authenticate(self.data["manager"])

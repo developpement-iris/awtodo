@@ -1,1 +1,1 @@
-export type ViewName = "projects" | "tasks" | "incidents" | "planning" | "stats" | "administration";
+export type ViewName = "projects" | "tasks" | "incidents" | "planning" | "sheets" | "stats" | "administration";

@@ -11,8 +11,8 @@ import {
 } from "../../api/client";
 import { Checkbox } from "../../components/Checkbox";
 import { useToast } from "../../context/ToastContext";
-import type { EvaluationCatalog, EvaluationQuestion, EvaluationQuestionInput, EvaluationSection } from "../../types/watodo";
-import { SECTION_LABELS } from "./answerFormat";
+import type { EvaluationCatalog, EvaluationQuestion, EvaluationQuestionInput } from "../../types/watodo";
+import { SECTION_LABELS, SECTIONS } from "./answerFormat";
 import { QuestionSectionList } from "./QuestionSectionList";
 import "./CatalogEditor.css";
 
@@ -22,10 +22,8 @@ interface CatalogEditorProps {
   collapsible?: boolean;
 }
 
-const SECTIONS: EvaluationSection[] = ["client", "interne"];
-
-/** Questions génériques d'évaluation d'un groupe ou d'un projet sans groupe
- * (session du 2026-11-13). Droits calculés par le serveur (`can_manage`). */
+/** Champs génériques des fiches projets d'un groupe (ou d'un projet sans
+ * groupe). Droits calculés par le serveur (`can_manage`). */
 export function CatalogEditor({ scope, collapsible = false }: CatalogEditorProps) {
   const { showToast } = useToast();
   const [open, setOpen] = useState(!collapsible);
@@ -40,7 +38,7 @@ export function CatalogEditor({ scope, collapsible = false }: CatalogEditorProps
         setData(catalog);
         setError(null);
       })
-      .catch((err) => setError(err instanceof Error ? err.message : "Impossible de charger les questions."));
+      .catch((err) => setError(err instanceof Error ? err.message : "Impossible de charger les champs."));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scopeKey]);
 
@@ -65,7 +63,7 @@ export function CatalogEditor({ scope, collapsible = false }: CatalogEditorProps
   const body = (
     <div className="catalog-editor__body">
       <p className="catalog-editor__hint">
-        Ces questions sont copiées dans chaque nouvelle fiche d'évaluation. Les fiches déjà créées ne changent pas.
+        Ces champs sont copiés dans chaque nouvelle fiche projet du groupe. Les fiches déjà créées ne changent pas.
       </p>
       {error ? (
         <p className="catalog-editor__hint">{error}</p>
@@ -88,27 +86,27 @@ export function CatalogEditor({ scope, collapsible = false }: CatalogEditorProps
               onCreate={async (input: EvaluationQuestionInput) => {
                 await createCatalogQuestion(scope, input);
                 reload();
-                showToast("Question ajoutée.");
+                showToast("Champ ajouté.");
               }}
               onUpdate={async (question, input) => {
-                // Le type d'une question du catalogue est figé : on ne le renvoie pas.
+                // Le type d'un champ générique est figé : on ne le renvoie pas.
                 const { answer_type: _answerType, section: _section, ...changes } = input;
                 void _answerType;
                 void _section;
                 await updateCatalogQuestion(question.id, changes);
                 reload();
-                showToast("Question modifiée.");
+                showToast("Champ modifié.");
               }}
-              onArchive={(question: EvaluationQuestion) => act(() => archiveCatalogQuestion(question.id), "Question retirée.")}
-              onRestore={(question) => act(() => restoreCatalogQuestion(question.id), "Question restaurée.")}
+              onArchive={(question: EvaluationQuestion) => act(() => archiveCatalogQuestion(question.id), "Champ retiré.")}
+              onRestore={(question) => act(() => restoreCatalogQuestion(question.id), "Champ restauré.")}
               onMove={(question, direction) => act(() => moveCatalogQuestion(question.id, direction))}
-              emptyLabel="Aucune question dans cette partie."
+              emptyLabel="Aucun champ dans cette partie."
             />
           ))}
           {canManage && archived.length > 0 && (
             <label className="catalog-editor__toggle">
-              <Checkbox checked={showArchived} onCheckedChange={setShowArchived} aria-label="Afficher les questions retirées" />
-              <span>Afficher les questions retirées ({archived.length})</span>
+              <Checkbox checked={showArchived} onCheckedChange={setShowArchived} aria-label="Afficher les champs retirés" />
+              <span>Afficher les champs retirés ({archived.length})</span>
             </label>
           )}
         </>
@@ -121,7 +119,7 @@ export function CatalogEditor({ scope, collapsible = false }: CatalogEditorProps
   return (
     <div className="catalog-editor catalog-editor--collapsible">
       <button type="button" className="catalog-editor__toggle-button" onClick={() => setOpen((value) => !value)} aria-expanded={open}>
-        Questions d'évaluation
+        Champs des fiches projets
         <ChevronDown
           size={14}
           strokeWidth={1.75}

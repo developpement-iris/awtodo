@@ -48,8 +48,7 @@ NO_BODY = [
     ("post", "docs/{project_id}/public-link/rotate/"),
     ("post", "evaluations/catalog/{id}/archive/"),
     ("post", "evaluations/catalog/{id}/restore/"),
-    ("post", "evaluations/sheets/{id}/open/"),
-    ("post", "evaluations/sheets/{id}/close/"),
+    ("post", "evaluations/sheets/{id}/advance/"),
     ("post", "evaluations/sheets/{id}/reopen/"),
     ("post", "evaluations/sheets/{id}/archive/"),
     ("post", "evaluations/sheets/{id}/rotate-link/"),
@@ -95,8 +94,10 @@ BODIES = {
     ("patch", "docs/{project_id}/pages/{page_id}/"): {"title", "parent_id"},
     ("patch", "docs/{project_id}/contributors/"): {"rows"},
     ("patch", "docs/{project_id}/public-link/slug/"): {"slug"},
-    ("post", "evaluations/sheets/"): {"project", "title", "client_intro"},
-    ("post", "evaluations/public/{token}/responses/"): {"respondent_name", "answers"},
+    ("post", "evaluations/sheets/"): {"project", "team", "title", "client_intro"},
+    ("post", "evaluations/sheets/{id}/reject/"): {"reason"},
+    ("post", "evaluations/public/need/"): {"team", "title", "answers"},
+    ("post", "evaluations/public/satisfaction/{token}/"): {"answers"},
     ("put", "evaluations/sheets/{id}/internal/"): {"answers"},
     ("post", "evaluations/catalog/{id}/move/"): {"direction"},
 }
@@ -171,8 +172,14 @@ class OpenApiContractTests(SimpleTestCase):
         self.assertEqual(self._op("get", "docs/public/{token}/")["security"], [{}])
 
     def test_public_evaluation_requires_no_authentication(self):
-        self.assertEqual(self._op("get", "evaluations/public/{token}/")["security"], [{}])
-        self.assertEqual(self._op("post", "evaluations/public/{token}/responses/")["security"], [{}])
+        for method, path in (
+            ("get", "evaluations/public/need-form/"),
+            ("post", "evaluations/public/need/"),
+            ("get", "evaluations/public/mine/"),
+            ("get", "evaluations/public/satisfaction/{token}/"),
+            ("post", "evaluations/public/satisfaction/{token}/"),
+        ):
+            self.assertEqual(self._op(method, path)["security"], [{}])
 
     def test_query_parameters_of_hand_written_views_are_declared(self):
         names = {p["name"] for p in self._op("get", "planning/calendar/")["parameters"]}
@@ -217,8 +224,8 @@ class ApiDocumentationAccessTests(APITestCase):
         self.assertIn(f"{PREFIX}accounts/sso/microsoft/login/", paths)
         self.assertIn(f"{PREFIX}accounts/sso/microsoft/config/", paths)
         self.assertIn(f"{PREFIX}docs/public/{{token}}/", paths)
-        self.assertIn(f"{PREFIX}evaluations/public/{{token}}/", paths)
-        self.assertIn(f"{PREFIX}evaluations/public/{{token}}/responses/", paths)
+        self.assertIn(f"{PREFIX}evaluations/public/need/", paths)
+        self.assertIn(f"{PREFIX}evaluations/public/satisfaction/{{token}}/", paths)
         self.assertNotIn(f"{PREFIX}evaluations/sheets/", paths)
         self.assertNotIn(f"{PREFIX}tasks/", paths)
         self.assertNotIn(f"{PREFIX}integrations/api-keys/", paths)

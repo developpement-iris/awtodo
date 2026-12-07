@@ -771,53 +771,67 @@ Demande directe : compléter la vue roadmap de l'écran Projets, sans refondre A
 
 **Frontend.** `ProjectsRoadmap.tsx` : bascule « Calendrier / Charge », filtres partagés par les deux vues (domaine, service, groupe, phase, priorité, personne), regroupement du Gantt par domaine, service, groupe ou phase (un projet à plusieurs services apparaît dans chacun). Le regroupement est mémorisé par appareil. `ProjectsWorkload.tsx` : tableau personnes × périodes (6 mois ou 8 semaines, navigation d'une période). Chaque case donne les demi-journées et le nombre de projets ; un clic détaille par projet (après-midi, matinées). Saisie assistée : nouveau composant partagé `components/CategoryInput.tsx`, branché dans le bloc « Informations du projet » de l'onglet Administration.
 
-## Fiches d'évaluation de projet (sessions du 2026-11-13 et du 2026-11-15)
+## Fiches projets (sessions du 2026-11-13 et du 2026-11-15, refondues le 2026-12-07)
 
-Nouvelle app `apps/evaluations` (dépend de `common`, `accounts`, `projects` ; seule `dashboards` en dépend). Une **fiche** appartient à un projet et a deux parties : la **satisfaction client**, remplie via un lien public sans compte, et l'**évaluation chef de projet**, remplie dans Awtodo.
+App `apps/evaluations` (libellé « Fiches » à l'écran ; dépend de `common`, `accounts`, `projects` ; seule `dashboards` en dépend). Une **fiche projet** est envoyée par le **métier** à un **groupe**, puis remplie par l'**équipe projet**. Elle passe par trois phases : **Besoin** (rempli par le métier, complété par le projet), **Développement** (projet), **Satisfaction** (métier, et projet notamment quand un prestataire a réalisé le travail). Les anciennes fiches d'évaluation (2026-11-13) en sont la phase Satisfaction.
 
 ### Modèles
 
 | Modèle | Rôle |
 |---|---|
-| `CatalogQuestion` | Question générique d'un groupe (`team`) **ou** d'un projet sans groupe (`project`), jamais les deux (garanti par le service). Parties `client` / `interne`. Statut `active` / `archived`. |
-| `EvaluationSheet` | Fiche d'un projet. Cycle de vie `brouillon` → `ouverte` ⇄ `close` → `archivee` (un brouillon s'archive aussi). `public_token` créé à l'ouverture, régénérable. |
-| `SheetQuestion` | Copie figée d'une question dans une fiche. `catalog_question` renseigné = question générique (non modifiable depuis la fiche, sert aux statistiques) ; vide = question propre à la fiche. |
-| `ClientResponse` | Une réponse reçue par le lien public (`respondent_name` obligatoire). `retenue` / `ecartee` : une réponse écartée sort des résultats, de l'export et des statistiques, reste restaurable. |
-| `InternalEvaluation` | Partie chef de projet, une seule par fiche (`updated_by`). |
-| `Answer` | Valeur d'une réponse (JSON), rattachée à une réponse client **ou** à la partie interne. Jamais supprimée : une réponse vidée garde `value=None`. |
+| `CatalogQuestion` | Champ générique d'un groupe (`team`) **ou** d'un projet sans groupe (`project`). `section` parmi `besoin_metier`, `besoin_projet`, `developpement`, `satisfaction_metier`, `satisfaction_projet` : la section dit à la fois la phase et qui remplit (un champ = un remplisseur). Statut `active` / `archived`. |
+| `EvaluationSheet` | Fiche d'un groupe (`team`), rattachée ou non à un projet (`project`, nullable). Statuts `soumise` → `en_developpement` → `en_satisfaction` ⇄ `cloturee` → `archivee` ; `soumise`/`en_developpement` → `rejetee` (`rejection_reason` obligatoire) → `archivee`. Émetteur métier : `submitted_by_name`/`_email`/`_oid` (vides pour une fiche créée dans Awtodo). `public_token` : lien de satisfaction, régénérable. |
+| `SheetQuestion` | Copie figée d'un champ dans une fiche. `catalog_question` renseigné = champ générique (non modifiable depuis la fiche, sert aux statistiques). |
+| `ClientResponse` | Réponse du métier : `phase` `besoin` (une par fiche, à l'envoi) ou `satisfaction` (une par personne, identifiée par `respondent_oid`, remplacée si elle répond de nouveau). `retenue` / `ecartee`. |
+| `InternalEvaluation` | Réponses de l'équipe projet, toutes phases, une seule par fiche (`updated_by`). |
+| `Answer` | Valeur (JSON), rattachée à une réponse métier **ou** à la partie projet. Jamais supprimée. |
 
-Types de réponse : `note_5`, `nps_10`, `oui_non`, `choix_unique`, `choix_multiple`, `texte_court` (200 caractères), `texte_long` (5 000).
+Types de réponse inchangés : `note_5`, `nps_10`, `oui_non`, `choix_unique`, `choix_multiple`, `texte_court`, `texte_long`.
 
 ### Règles
 
-- **Copie figée** : à la création d'une fiche, les questions actives du catalogue (conditions comprises) sont copiées ; modifier le catalogue ensuite ne change rien aux fiches existantes. Les questions d'une fiche ne se modifient qu'en `brouillon` ; elles se figent à l'ouverture.
-- **Type figé** : le type de réponse d'une question du catalogue ne change plus après sa création (statistiques comparables). Une question propre à une fiche en brouillon peut changer de type.
-- **Conditions** : une question peut dépendre d'une autre de la même partie, de type `oui_non` ou `choix_unique` (« afficher si la réponse est l'une de… »). La même logique tourne côté serveur (`answers.py::visible_question_ids`) et dans le navigateur (`features/evaluations/visibility.ts`). Une réponse à une question masquée est ignorée.
-- **Projets existants** : la migration `evaluations.0002` amorce le catalogue par défaut (`defaults.py`) pour tous les groupes et projets sans groupe existants ; les nouveaux le reçoivent par signal (`receivers.py`). `create_sheet` l'amorce aussi si la portée n'a aucune question (projet converti, groupe créé hors signal).
-- **Droits** : catalogue d'un groupe géré par tout administrateur du groupe (`can_manage_team`), catalogue d'un projet sans groupe par son chef de projet. Fiches gérées par les chefs de projet ; consultées aussi par les admins du groupe et de l'organisation. Flags projet `can_manage_evaluations` / `can_view_evaluations`.
+- **Visibilité (décision du 2026-12-07, notions de budget)** : une fiche est vue et gérée par les **chefs de projet d'au moins un projet du groupe**, les **administrateurs du groupe** (`can_manage_team`) et les **administrateurs d'organisation** ; une fiche rattachée à un projet l'est aussi par les chefs de ce projet. `services.can_handle_team_sheets`, `visible_sheets`, `handled_teams`. Flags projet `can_manage_evaluations` / `can_view_evaluations` alignés.
+- **Champs** : par groupe (ou projet sans groupe), gérés par les administrateurs du groupe. Copiés et figés dans chaque fiche à sa création. Un champ propre à la fiche se modifie tant que personne n'a pu y répondre : `besoin_metier` jamais (déjà rempli à l'envoi), `satisfaction_metier` jusqu'au passage en satisfaction, les sections projet tant que la fiche est en cours (`_ensure_section_open`).
+- **Satisfaction** : passer en satisfaction exige au moins un champ `satisfaction_metier`. Le lien `/fiche/<token>` n'est exposé (`public_path`) que pendant `en_satisfaction`.
+- **Projet** : `link-project` exige un projet du même groupe dont l'acteur est chef ; `create-project` crée un projet collaboratif dans le groupe de la fiche (`projects.services.create_project`), l'acteur en chef de projet.
+- **Migration `0003_project_sheets`** : convertit les données existantes (`client` → `satisfaction_metier`, `interne` → `satisfaction_projet` ; `brouillon`/`ouverte`/`close` → `en_developpement`/`en_satisfaction`/`cloturee` ; `team` recopié du projet) et amorce, section par section, les champs par défaut manquants (`defaults.py`, `catalog.seed_default_catalog`, idempotent). `0002` est neutralisée (l'ancien amorçage aurait figé l'ancien catalogue sur une base neuve).
 
-### API — `/api/v1/evaluations/`
+### API — `/api/v1/evaluations/` (authentifiée)
 
 | Méthode / chemin | Effet |
 |---|---|
-| `GET /catalog/?team=<id>\|project=<id>&include_archived=1` | catalogue de la portée (`project` rattaché à un groupe → catalogue du groupe), `{scope, can_manage, questions}` |
-| `POST /catalog/` · `PATCH /catalog/{id}/` · `POST …/archive/\|restore/\|move/` | gestion du catalogue |
-| `GET /sheets/?project=<id>` · `POST /sheets/` · `GET\|PATCH /sheets/{id}/` | fiches du projet, création (copie du catalogue), détail (questions, `internal`, `permissions`), titre et intro |
-| `POST /sheets/{id}/questions/` · `PATCH …/questions/{qid}/` · `POST …/archive/\|move/` | questions propres à une fiche en brouillon |
-| `POST /sheets/{id}/open/\|close/\|reopen/\|archive/\|rotate-link/` | cycle de vie, lien public |
-| `PUT /sheets/{id}/internal/` | partie chef de projet `{answers}`, enregistrement partiel, fiche ouverte ou close |
-| `GET /sheets/{id}/results/` | `{response_count, client: [{question_id, summary}], interne: [{question_id, value}]}` ; `summary.kind` : `note` (moyenne, distribution), `nps` (score, promoteurs/passifs/détracteurs), `yes_no`, `choices`, `text` |
-| `GET /sheets/{id}/responses/` · `POST …/responses/{rid}/discard/\|restore/` | réponses individuelles (retenues et écartées) |
-| `GET /sheets/{id}/export/` | CSV `;`, UTF-8 avec BOM : une ligne par réponse retenue + la partie chef de projet ; sans réponse client, une ligne porte la partie chef de projet |
-| `GET /public/<token>/` · `POST /public/<token>/responses/` | formulaire client, `AllowAny` (voir CLAUDE.md > Auth) ; 404 lien inconnu, 410 fiche close, 429 au-delà de 10 envois/heure/IP |
+| `GET /catalog/?team=<id>\|project=<id>` · `POST /catalog/` · `PATCH /catalog/{id}/` · `POST …/archive/\|restore/\|move/` | champs génériques |
+| `GET /sheets/?project=&team=&status=a,b&q=` | bibliothèque (fiches visibles), filtres groupe/projet/états/texte |
+| `GET /sheets/teams/` | groupes dont l'utilisateur suit les fiches `[{id, name, can_manage_catalog}]` (affiche le menu) |
+| `POST /sheets/` `{project\|team, title, client_intro}` · `GET\|PATCH /sheets/{id}/` | création, détail (`questions`, `need`, `internal`, `permissions`) |
+| `POST /sheets/{id}/advance/\|reopen/\|archive/\|rotate-link/` · `POST …/reject/ {reason}` | circuit |
+| `POST /sheets/{id}/link-project/ {project}` · `POST …/create-project/ {name}` | rattachement à un projet |
+| `PUT /sheets/{id}/internal/ {answers}` | réponses projet, fusionnées avec les précédentes (saisie phase par phase) |
+| `GET /sheets/{id}/results/` | `{response_count, client, besoin, interne}` (`client` = synthèse de la satisfaction métier) |
+| `GET /sheets/{id}/responses/` · `POST …/responses/{rid}/discard/\|restore/` | réponses du métier (besoin et satisfaction, avec `phase`, email) |
+| `GET /sheets/{id}/export/` | CSV : fiche, statut, émetteur, besoin, champs projet, puis une ligne par satisfaction retenue |
+
+### API — formulaires du métier (sans compte Awtodo)
+
+Chaque appel porte `X-Microsoft-Id-Token` (jeton d'identité du tenant, obtenu par MSAL) ; 401 sinon. Aucune authentification DRF ni session ; voir CLAUDE.md > Auth (2ᵉ exception).
+
+| Méthode / chemin | Effet |
+|---|---|
+| `GET /public/need-form/?team=<id>` | groupes ; avec `team`, champs `besoin_metier` du groupe |
+| `POST /public/need/ {team, title, answers}` | crée une fiche `soumise` (429 au-delà de 10 envois/heure par jeton) |
+| `GET /public/mine/` | fiches envoyées par la personne : état, motif de rejet, lien de satisfaction |
+| `GET\|POST /public/satisfaction/<token>/ {answers}` | formulaire de satisfaction (avec la réponse déjà donnée) ; 404 lien inconnu, 410 fiche close |
 
 ### Statistiques
 
-Deux widgets du dashboard (`apps/dashboards/catalog.py`), portée projet ou globale, visibilité « groupe » : **Évaluations — questions génériques** (tableau : groupe, partie, question, résultat, nombre de réponses) et **Réponses clients reçues**. Seules les notes, NPS et Oui/Non des questions génériques s'agrègent (`results.evaluation_insights`) ; une ligne ne mélange jamais deux groupes, puisque chaque catalogue appartient à un seul groupe. En portée globale, la règle « groupe » commune s'applique (projets dirigés, ou toute l'organisation pour un admin) : un admin de groupe qui n'est pas chef de projet n'y voit pas ces widgets.
+Deux widgets du dashboard, inchangés sur le fond : **Fiches projets — satisfaction (champs génériques)** et **Réponses de satisfaction reçues**. Seules les sections de satisfaction s'agrègent ; les réponses de besoin sont exclues.
 
 ### Frontend
 
-Onglet **Évaluations** du hub projet (`features/evaluations/EvaluationsTab.tsx`) : liste des fiches, puis fiche en trois sous-onglets (Questions, Évaluation chef de projet, Résultats). Éditeur de catalogue `CatalogEditor` dans Administration > Groupes et dans l'onglet Administration d'un projet sans groupe. Page publique `PublicEvaluationPage` sur `/evaluation/<token>`, détectée dans `App.tsx` avant la garde de connexion. Export PDF par `SheetPrintView` (impression du navigateur).
+- Onglet principal **Fiches projets** (`ProjectSheetsPage`, visible si `GET /sheets/teams/` n'est pas vide) : **Bibliothèque** (recherche, états, groupe, nouvelle fiche par groupe) et **Champs** (`CatalogEditor` du groupe choisi).
+- Onglet **Fiches** du hub projet (`EvaluationsTab`).
+- `SheetWorkspace` : étapes, actions du circuit, rattachement/création de projet, lien de satisfaction, PDF (`SheetPrintView` : la fiche puis une page par réponse de satisfaction), sous-onglets Fiche (`InternalEvaluationForm`), Champs (`SheetEditor`), Satisfaction (`SheetResults`).
+- Page publique `PublicSheetPage` sur `/fiche` (Nouvelle fiche / Mes fiches) et `/fiche/<token>` (satisfaction), détectée dans `App.tsx` avant la garde de connexion. Connexion MSAL par redirection avec retour sur `/fiche` (`microsoftAuth.ts` : `startMetierLogin`, `getMetierIdToken`) : cette URL doit être déclarée dans l'application Entra (`https://awtodo.reparstores.com/fiche`, `http://localhost:5173/fiche`).
 
 ## Module Communication (scaffolding le 2026-09-10, câblage réel Teams le 2026-09-28 — canal mail abandonné)
 

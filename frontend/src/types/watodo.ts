@@ -973,10 +973,16 @@ export interface WorkingHoursSchedule {
   days: WorkingHoursDay[];
 }
 
-// --- Fiches d'évaluation de projet (session du 2026-11-13) ----------------
-// Voir docs/modeles-et-api.md > "Fiches d'évaluation de projet".
+// --- Fiches projets (2026-12-07, ex-fiches d'évaluation du 2026-11-13) ----
+// Voir docs/modeles-et-api.md > "Fiches projets". Une section combine la
+// phase (besoin, développement, satisfaction) et qui la remplit.
 
-export type EvaluationSection = "client" | "interne";
+export type EvaluationSection =
+  | "besoin_metier"
+  | "besoin_projet"
+  | "developpement"
+  | "satisfaction_metier"
+  | "satisfaction_projet";
 export type EvaluationAnswerType =
   | "note_5"
   | "nps_10"
@@ -1014,15 +1020,29 @@ export interface EvaluationQuestionInput {
   condition_values?: string[];
 }
 
-export type EvaluationSheetStatus = "brouillon" | "ouverte" | "close" | "archivee";
+export type EvaluationSheetStatus =
+  | "soumise"
+  | "en_developpement"
+  | "en_satisfaction"
+  | "cloturee"
+  | "rejetee"
+  | "archivee";
 
 export interface EvaluationSheetSummary {
   id: string;
-  project: string;
+  project: string | null;
+  project_name: string;
+  team: string | null;
+  team_name: string;
   title: string;
   client_intro: string;
   status: EvaluationSheetStatus;
+  status_label: string;
+  rejection_reason: string;
+  submitted_by_name: string;
+  submitted_by_email: string;
   created_at: string;
+  updated_at: string;
   opened_at: string | null;
   closed_at: string | null;
   response_count: number;
@@ -1031,6 +1051,13 @@ export interface EvaluationSheetSummary {
 
 export interface EvaluationSheetDetail extends EvaluationSheetSummary {
   questions: EvaluationQuestion[];
+  /** Besoin exprimé par le métier à l'envoi ; `null` pour une fiche créée dans Awtodo. */
+  need: {
+    respondent_name: string;
+    respondent_email: string;
+    created_at: string;
+    answers: Record<string, EvaluationAnswerValue>;
+  } | null;
   internal: {
     answers: Record<string, EvaluationAnswerValue>;
     updated_at: string | null;
@@ -1057,13 +1084,17 @@ export type EvaluationSummary =
 export interface EvaluationResults {
   response_count: number;
   client: { question_id: string; summary: EvaluationSummary }[];
+  besoin: { question_id: string; value: EvaluationAnswerValue }[];
   interne: { question_id: string; value: EvaluationAnswerValue }[];
 }
 
 export interface EvaluationClientResponse {
   id: string;
+  phase: "besoin" | "satisfaction";
   respondent_name: string;
+  respondent_email: string;
   created_at: string;
+  updated_at: string;
   status: "retenue" | "ecartee";
   answers: Record<string, EvaluationAnswerValue>;
 }
@@ -1074,10 +1105,35 @@ export interface EvaluationCatalog {
   questions: EvaluationQuestion[];
 }
 
+/** Formulaire de satisfaction du métier. `answers` : sa réponse déjà donnée. */
 export interface PublicEvaluation {
   closed: boolean;
   title: string;
   project_name: string;
   client_intro?: string;
   questions?: EvaluationQuestion[];
+  answers?: Record<string, EvaluationAnswerValue>;
+}
+
+export interface PublicNeedForm {
+  teams: { id: string; name: string }[];
+  questions: EvaluationQuestion[];
+}
+
+export interface MyProjectSheet {
+  id: string;
+  title: string;
+  status: EvaluationSheetStatus;
+  status_label: string;
+  team_name: string;
+  project_name: string;
+  created_at: string;
+  rejection_reason: string;
+  satisfaction_path: string | null;
+}
+
+export interface SheetTeam {
+  id: string;
+  name: string;
+  can_manage_catalog: boolean;
 }

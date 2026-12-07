@@ -78,3 +78,13 @@
     white-space: pre-wrap;
   }
 }
+
+@media print {
+  .evaluation-print h4 {
+    margin: 4mm 0 1mm;
+    font-size: 10.5pt;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: #333333;
+  }
+}

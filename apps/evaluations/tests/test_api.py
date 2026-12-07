@@ -1,6 +1,6 @@
 from rest_framework.test import APITestCase
 
-from .factories import make_team_project, make_user
+from .factories import make_team_project, make_user, open_satisfaction, submit_response
 
 CATALOG_URL = "/api/v1/evaluations/catalog/"
 
@@ -10,7 +10,7 @@ class CatalogApiTests(APITestCase):
         self.data = make_team_project()
 
     def _create(self, **overrides):
-        payload = {"team": str(self.data["team"].id), "section": "client", "label": "Accueil", "answer_type": "note_5"}
+        payload = {"team": str(self.data["team"].id), "section": "satisfaction_metier", "label": "Accueil", "answer_type": "note_5"}
         payload.update(overrides)
         return self.client.post(CATALOG_URL, payload, format="json")
 
@@ -84,14 +84,16 @@ class SheetApiTests(APITestCase):
         sheet_id = r.data["id"]
         r = self.client.get(f"{SHEETS_URL}?project={self.data['project'].id}")
         self.assertEqual([s["response_count"] for s in r.data], [0])
-        r = self.client.post(f"{SHEETS_URL}{sheet_id}/open/")
+        r = self.client.post(f"{SHEETS_URL}{sheet_id}/advance/")
+        self.assertEqual(r.data["status"], "en_developpement")
+        r = self.client.post(f"{SHEETS_URL}{sheet_id}/advance/")
         self.assertEqual(r.status_code, 200)
-        self.assertTrue(r.data["public_path"].startswith("/evaluation/"))
+        self.assertTrue(r.data["public_path"].startswith("/fiche/"))
 
     def test_custom_question_lifecycle(self):
         sheet_id = self._create().data["id"]
         r = self.client.post(f"{SHEETS_URL}{sheet_id}/questions/", {
-            "section": "client", "label": "Spécifique ?", "answer_type": "oui_non",
+            "section": "satisfaction_metier", "label": "Spécifique ?", "answer_type": "oui_non",
         }, format="json")
         self.assertEqual(r.status_code, 201)
         self.assertFalse(r.data["is_generic"])
@@ -114,15 +116,37 @@ class SheetApiTests(APITestCase):
         r = self.client.get(f"{SHEETS_URL}?project={self.data['project'].id}")
         self.assertEqual(r.status_code, 403)
 
-    def test_team_admin_reads_but_cannot_create(self):
+    def test_team_admin_handles_the_sheet(self):
         sheet_id = self._create().data["id"]
         self.client.force_authenticate(self.data["team_admin"])
         r = self.client.get(f"{SHEETS_URL}{sheet_id}/")
         self.assertEqual(r.status_code, 200)
-        self.assertFalse(r.data["permissions"]["can_manage"])
-        r = self.client.post(SHEETS_URL, {"project": str(self.data["project"].id), "title": "X"}, format="json")
-        self.assertEqual(r.status_code, 403)
+        self.assertTrue(r.data["permissions"]["can_manage"])
+        r = self.client.post(SHEETS_URL, {"team": str(self.data["team"].id), "title": "X"}, format="json")
+        self.assertEqual(r.status_code, 201)
 
-    def test_list_requires_project(self):
+    def test_library_lists_visible_sheets_with_filters(self):
+        sheet_id = self._create().data["id"]
+        r = self.client.get(SHEETS_URL)
+        self.assertEqual([s["id"] for s in r.data], [sheet_id])
+        self.assertEqual(r.data[0]["team_name"], self.data["team"].name)
+        self.assertEqual(self.client.get(f"{SHEETS_URL}?status=rejetee").data, [])
+        self.assertEqual(len(self.client.get(f"{SHEETS_URL}?status=rejetee,soumise").data), 1)
+        r = self.client.get(f"{SHEETS_URL}teams/")
+        self.assertEqual([t["name"] for t in r.data], [self.data["team"].name])
+        self.client.force_authenticate(self.data["member"])
+        self.assertEqual(self.client.get(SHEETS_URL).data, [])
+
+    def test_reject_link_and_create_project(self):
         self.client.force_authenticate(self.data["manager"])
-        self.assertEqual(self.client.get(SHEETS_URL).status_code, 400)
+        r = self.client.post(SHEETS_URL, {"team": str(self.data["team"].id), "title": "Portail"}, format="json")
+        sheet_id = r.data["id"]
+        r = self.client.post(f"{SHEETS_URL}{sheet_id}/create-project/", {}, format="json")
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(r.data["project_name"], "Portail")
+        r = self.client.post(f"{SHEETS_URL}{sheet_id}/link-project/", {"project": str(self.data["project"].id)},
+                             format="json")
+        self.assertEqual(r.data["project"], self.data["project"].id)
+        self.assertEqual(self.client.post(f"{SHEETS_URL}{sheet_id}/reject/", {}, format="json").status_code, 400)
+        r = self.client.post(f"{SHEETS_URL}{sheet_id}/reject/", {"reason": "Doublon"}, format="json")
+        self.assertEqual(r.data["status"], "rejetee")

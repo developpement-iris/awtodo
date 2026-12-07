@@ -276,11 +276,11 @@ export function ProjectAdminTab({ project, onUpdated }: ProjectAdminTabProps) {
               <TaskTypesEditor scope={{ project: project.id }} />
             </div>
           )}
-          {/* Questions d'évaluation (session du 2026-11-13) : même règle que
+          {/* Champs des fiches projets (session du 2026-11-13, refondu le 2026-12-07) : même règle que
               les types de tâche, un projet de groupe utilise celles du groupe. */}
           {project.team === null && (
             <div className="project-admin-tab__form">
-              <h3>Questions d'évaluation</h3>
+              <h3>Champs des fiches projets</h3>
               <CatalogEditor scope={{ project: project.id }} />
             </div>
           )}

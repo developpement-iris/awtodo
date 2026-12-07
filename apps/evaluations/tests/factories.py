@@ -26,3 +26,19 @@ def make_individual_project(name="Perso"):
     project = Project.objects.create(name=name, project_type="individuel")
     ProjectMembership.objects.create(project=project, user=manager, role="chef_de_projet")
     return {"project": project, "manager": manager}
+
+
+def open_satisfaction(*, actor, sheet):
+    """Soumise -> en développement -> en satisfaction (lien du formulaire)."""
+    from apps.evaluations import services
+
+    services.advance_sheet(actor=actor, sheet=sheet)
+    return services.advance_sheet(actor=actor, sheet=sheet)
+
+
+def submit_response(*, token, respondent_name, answers):
+    """Réponse de satisfaction d'une personne du tenant (un `oid` par nom)."""
+    from apps.evaluations import services
+
+    identity = services.MetierIdentity(oid=f"oid-{respondent_name}", name=respondent_name, email="")
+    return services.submit_satisfaction(token=token, identity=identity, answers=answers)

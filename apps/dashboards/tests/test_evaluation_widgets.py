@@ -4,7 +4,7 @@ from django.test import TestCase
 
 from apps.dashboards.services import DashboardPermissionError, compute_widget_data, create_widget
 from apps.evaluations import services as evaluations
-from apps.evaluations.tests.factories import make_team_project
+from apps.evaluations.tests.factories import make_team_project, open_satisfaction, submit_response
 
 
 class EvaluationWidgetTests(TestCase):
@@ -12,12 +12,12 @@ class EvaluationWidgetTests(TestCase):
         self.data = make_team_project("Dash")
         manager = self.data["manager"]
         sheet = evaluations.create_sheet(actor=manager, project=self.data["project"], title="Vague 1")
-        evaluations.open_sheet(actor=manager, sheet=sheet)
+        open_satisfaction(actor=manager, sheet=sheet)
         values = {"note_5": 5, "nps_10": 9, "oui_non": "oui", "texte_long": "ok"}
         answers = {
-            str(q.id): values[q.answer_type] for q in evaluations.sheet_questions(sheet, section="client")
+            str(q.id): values[q.answer_type] for q in evaluations.sheet_questions(sheet, section="satisfaction_metier")
         }
-        evaluations.submit_client_response(token=sheet.public_token, respondent_name="A", answers=answers)
+        submit_response(token=sheet.public_token, respondent_name="A", answers=answers)
 
     def test_manager_sees_generic_results_table_globally(self):
         widget = create_widget(

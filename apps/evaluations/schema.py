@@ -1,10 +1,17 @@
-"""Documentation OpenAPI des fiches d'évaluation — voir apps/common/schema.py."""
+"""Documentation OpenAPI des fiches projets — voir apps/common/schema.py."""
 
 from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
+from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view, inline_serializer
+from rest_framework import serializers as _s
 
 from .serializers import (
     AnswersSerializer,
+    CreateProjectFromSheetSerializer,
+    LinkProjectSerializer,
+    MySheetSerializer,
+    PublicNeedFormSerializer,
+    PublicNeedSubmitSerializer,
+    RejectSerializer,
     ResponseItemSerializer,
     SheetResultsSerializer,
     CatalogListSerializer,
@@ -13,7 +20,6 @@ from .serializers import (
     EvaluationMessageSerializer,
     MoveSerializer,
     PublicSheetSerializer,
-    PublicSubmitSerializer,
     QuestionDefinitionInputSerializer,
     QuestionDefinitionUpdateSerializer,
     SheetCreateSerializer,
@@ -21,6 +27,13 @@ from .serializers import (
     SheetQuestionSerializer,
     SheetSummarySerializer,
     SheetUpdateSerializer,
+)
+
+
+_TEAMS_RESPONSE = inline_serializer(
+    "SheetTeam",
+    fields={"id": _s.UUIDField(), "name": _s.CharField(), "can_manage_catalog": _s.BooleanField()},
+    many=True,
 )
 
 _SCOPE_DOC = (
@@ -66,35 +79,77 @@ def _question_action(request=None):
 
 sheet_schema = extend_schema_view(
     list=extend_schema(
-        parameters=[OpenApiParameter("project", OpenApiTypes.UUID, required=True, description="Projet")],
+        description=(
+            "Bibliothèque des fiches projets visibles (chefs de projet du groupe, administrateurs du groupe "
+            "et de l'organisation). `project` : fiches d'un projet."
+        ),
+        parameters=[
+            OpenApiParameter("project", OpenApiTypes.UUID, description="Projet"),
+            OpenApiParameter("team", OpenApiTypes.UUID, description="Groupe"),
+            OpenApiParameter(
+                "status", OpenApiTypes.STR, many=True,
+                description="soumise, en_developpement, en_satisfaction, cloturee, rejetee, archivee",
+            ),
+            OpenApiParameter("q", OpenApiTypes.STR, description="Recherche dans le titre et l'émetteur"),
+        ],
         responses=SheetSummarySerializer(many=True),
+    ),
+    teams=extend_schema(
+        description="Groupes dont l'utilisateur suit les fiches, et s'il en gère les champs.",
+        responses=_TEAMS_RESPONSE,
     ),
     create=extend_schema(request=SheetCreateSerializer, responses={201: SheetDetailSerializer}),
     retrieve=extend_schema(responses=SheetDetailSerializer),
     partial_update=_sheet_action(SheetUpdateSerializer),
     add_question=extend_schema(
-        description="Question propre à la fiche (fiche en brouillon seulement).",
+        description=(
+            "Champ propre à la fiche. Besoin métier : jamais ; satisfaction métier : avant l'ouverture du "
+            "formulaire ; champs projet : tant que la fiche est en cours."
+        ),
         request=QuestionDefinitionInputSerializer,
         responses={201: SheetQuestionSerializer},
     ),
     question_detail=_question_action(QuestionDefinitionUpdateSerializer),
     question_archive=_question_action(),
     question_move=_question_action(MoveSerializer),
-    open=extend_schema(
-        description="Brouillon -> ouverte : fige les questions et génère le lien public.",
+    advance=extend_schema(
+        description=(
+            "Étape suivante : soumise -> en_developpement -> en_satisfaction (génère le lien du formulaire "
+            "de satisfaction) -> cloturee."
+        ),
         request=None,
         responses=SheetDetailSerializer,
     ),
-    close=_sheet_action(),
-    reopen=_sheet_action(),
-    archive=_sheet_action(),
+    reopen=extend_schema(description="cloturee -> en_satisfaction.", request=None, responses=SheetDetailSerializer),
+    reject=extend_schema(
+        description="soumise / en_developpement -> rejetee, avec un motif.",
+        request=RejectSerializer,
+        responses=SheetDetailSerializer,
+    ),
+    archive=extend_schema(
+        description="cloturee / rejetee -> archivee.", request=None, responses=SheetDetailSerializer
+    ),
+    link_project=extend_schema(
+        description="Rattache la fiche à un projet existant du même groupe (chef de ce projet).",
+        request=LinkProjectSerializer,
+        responses=SheetDetailSerializer,
+    ),
+    create_project=extend_schema(
+        description=(
+            "Crée un projet collaboratif dans le groupe de la fiche (nom : celui de la fiche par défaut) ; "
+            "l'appelant en devient chef de projet et la fiche y est rattachée."
+        ),
+        request=CreateProjectFromSheetSerializer,
+        responses={201: SheetDetailSerializer},
+    ),
     rotate_link=extend_schema(
         description="Nouveau jeton : l'ancien lien cesse de fonctionner.", request=None, responses=SheetDetailSerializer
     ),
     internal=extend_schema(
         description=(
-            "Partie chef de projet : une seule par fiche, enregistrement partiel, écrase la saisie précédente. "
-            "Fiche ouverte ou close. `answers` : {id de question interne : valeur}."
+            "Champs projet (besoin projet, développement, satisfaction projet) : une seule saisie par fiche, "
+            "partagée, enregistrement partiel ; les réponses envoyées complètent les précédentes. "
+            "`answers` : {id de champ projet : valeur}."
         ),
         request=AnswersSerializer,
         responses=SheetDetailSerializer,
@@ -117,19 +172,52 @@ sheet_schema = extend_schema_view(
 )
 
 
-public_get_schema = extend_schema(
+_ID_TOKEN = OpenApiParameter(
+    "X-Microsoft-Id-Token", OpenApiTypes.STR, OpenApiParameter.HEADER, required=True,
+    description="Jeton d'identité Microsoft (Entra ID) d'une personne du tenant, obtenu par MSAL.",
+)
+_PUBLIC_DOC = (
+    "Formulaire du métier, sans compte Awtodo. Chaque appel exige un jeton d'identité Microsoft du tenant "
+    "(401 sinon) ; seuls le nom, l'email et l'identifiant Microsoft en sont gardés."
+)
+
+public_need_form_schema = extend_schema(
+    description=f"{_PUBLIC_DOC} Liste des groupes ; avec `team`, champs du besoin métier de ce groupe.",
+    parameters=[_ID_TOKEN, OpenApiParameter("team", OpenApiTypes.UUID, description="Groupe")],
+    responses=PublicNeedFormSerializer,
+)
+
+public_need_submit_schema = extend_schema(
     description=(
-        "Formulaire client, sans compte (lien public d'une fiche). N'expose que les questions client "
-        "d'une fiche ouverte ; `closed` est vrai si la fiche est close. 404 si le lien est inconnu ou révoqué."
+        f"{_PUBLIC_DOC} Envoie une fiche projet au groupe choisi. `answers` : {{id du champ du catalogue : "
+        "valeur}}. Limité à 10 envois par heure."
     ),
+    parameters=[_ID_TOKEN],
+    request=PublicNeedSubmitSerializer,
+    responses={201: EvaluationMessageSerializer},
+)
+
+public_mine_schema = extend_schema(
+    description=f"{_PUBLIC_DOC} Fiches envoyées par la personne connectée, avec leur état.",
+    parameters=[_ID_TOKEN],
+    responses=MySheetSerializer(many=True),
+)
+
+public_satisfaction_get_schema = extend_schema(
+    description=(
+        f"{_PUBLIC_DOC} Formulaire de satisfaction d'une fiche, avec la réponse déjà donnée par cette personne. "
+        "`closed` est vrai si la fiche est clôturée. 404 si le lien est inconnu ou révoqué."
+    ),
+    parameters=[_ID_TOKEN],
     responses=PublicSheetSerializer,
 )
 
-public_submit_schema = extend_schema(
+public_satisfaction_submit_schema = extend_schema(
     description=(
-        "Envoi d'une réponse client, sans compte. `answers` : {id de question : valeur}. "
-        "Limité à 10 envois par heure et par adresse IP. 410 si la fiche n'accepte plus de réponses."
+        f"{_PUBLIC_DOC} Envoie (ou remplace) la réponse de satisfaction de la personne connectée. "
+        "Limité à 10 envois par heure. 410 si la fiche n'accepte plus de réponses."
     ),
-    request=PublicSubmitSerializer,
+    parameters=[_ID_TOKEN],
+    request=AnswersSerializer,
     responses={201: EvaluationMessageSerializer},
 )

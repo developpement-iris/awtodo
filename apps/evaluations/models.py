@@ -1,18 +1,39 @@
-"""Fiches d'évaluation de projet (session du 2026-11-13) — voir
-docs/modeles-et-api.md > "Fiches d'évaluation de projet".
+"""Fiches projets (session du 2026-12-07, ex-fiches d'évaluation du
+2026-11-13) — voir docs/modeles-et-api.md > "Fiches projets".
 
-Une fiche a deux parties : la satisfaction client (lien public) et
-l'évaluation chef de projet (remplie dans Awtodo). Ses questions sont une
-copie figée du catalogue du groupe (ou du projet sans groupe) au moment de sa
-création, plus d'éventuelles questions propres à la fiche."""
+Une fiche suit trois phases : Besoin, Développement, Satisfaction. Chaque
+champ (« question ») appartient à une **section** qui combine la phase et
+qui la remplit : le métier (formulaire public, connexion Microsoft sans
+compte Awtodo) ou l'équipe projet (dans Awtodo). Les champs sont une copie
+figée du catalogue du groupe (ou du projet sans groupe) à la création de la
+fiche, plus d'éventuels champs propres à la fiche.
+
+Le libellé d'app `evaluations` est gardé (nom interne) : l'évolution s'est
+faite sur place, sans recopier les données."""
 
 from django.conf import settings
 from django.db import models
 
 from apps.common.models import StatusLifecycleModel, TimeStampedModel, UUIDModel
 
-SECTION_CHOICES = [("client", "Satisfaction client"), ("interne", "Évaluation chef de projet")]
+# Ordre alphabétique = ordre du circuit : le tri par `section` suffit.
+SECTION_CHOICES = [
+    ("besoin_metier", "Besoin — métier"),
+    ("besoin_projet", "Besoin — projet"),
+    ("developpement", "Développement — projet"),
+    ("satisfaction_metier", "Satisfaction — métier"),
+    ("satisfaction_projet", "Satisfaction — projet"),
+]
 SECTIONS = tuple(key for key, _ in SECTION_CHOICES)
+METIER_SECTIONS = frozenset({"besoin_metier", "satisfaction_metier"})
+PROJET_SECTIONS = frozenset({"besoin_projet", "developpement", "satisfaction_projet"})
+SECTION_PHASE = {
+    "besoin_metier": "besoin",
+    "besoin_projet": "besoin",
+    "developpement": "developpement",
+    "satisfaction_metier": "satisfaction",
+    "satisfaction_projet": "satisfaction",
+}
 
 ANSWER_TYPE_CHOICES = [
     ("note_5", "Note de 1 à 5"),
@@ -33,7 +54,7 @@ class QuestionDefinition(models.Model):
     """Champs communs à une question du catalogue et à sa copie dans une fiche.
     `condition_on` est déclaré dans chaque sous-classe (FK vers son propre modèle)."""
 
-    section = models.CharField(max_length=10, choices=SECTION_CHOICES)
+    section = models.CharField(max_length=20, choices=SECTION_CHOICES)
     label = models.CharField(max_length=300)
     help_text = models.CharField(max_length=500, blank=True, default="")
     answer_type = models.CharField(max_length=20, choices=ANSWER_TYPE_CHOICES)
@@ -78,25 +99,44 @@ class CatalogQuestion(UUIDModel, TimeStampedModel, StatusLifecycleModel, Questio
 
 
 class EvaluationSheet(UUIDModel, TimeStampedModel, StatusLifecycleModel):
-    """Fiche d'évaluation d'un projet. Cycle de vie :
-    brouillon -> ouverte <-> close -> archivee (un brouillon s'archive aussi)."""
+    """Fiche projet. Cycle de vie :
+    soumise -> en_developpement -> en_satisfaction <-> cloturee -> archivee ;
+    soumise / en_developpement -> rejetee -> archivee.
+
+    Rattachement : `team` (fiche envoyée à un groupe, pas encore de projet)
+    et/ou `project` — au moins l'un des deux, garanti par le service ;
+    `project` l'emporte pour les droits dès qu'il est renseigné."""
 
     STATUS_CHOICES = [
-        ("brouillon", "Brouillon"),
-        ("ouverte", "Ouverte"),
-        ("close", "Close"),
+        ("soumise", "Soumise"),
+        ("en_developpement", "En développement"),
+        ("en_satisfaction", "En satisfaction"),
+        ("cloturee", "Clôturée"),
+        ("rejetee", "Rejetée"),
         ("archivee", "Archivée"),
     ]
-    ACTIVE_STATUSES = frozenset({"brouillon", "ouverte", "close"})
+    ACTIVE_STATUSES = frozenset({"soumise", "en_developpement", "en_satisfaction", "cloturee"})
 
-    project = models.ForeignKey("projects.Project", on_delete=models.PROTECT, related_name="evaluation_sheets")
+    project = models.ForeignKey(
+        "projects.Project", null=True, blank=True, on_delete=models.PROTECT, related_name="evaluation_sheets"
+    )
+    team = models.ForeignKey(
+        "accounts.Team", null=True, blank=True, on_delete=models.PROTECT, related_name="project_sheets"
+    )
     title = models.CharField(max_length=200)
+    # Texte d'accueil du formulaire de satisfaction.
     client_intro = models.TextField(blank=True, default="")
-    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="brouillon")
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="soumise")
+    rejection_reason = models.TextField(blank=True, default="")
     public_token = models.CharField(max_length=64, null=True, blank=True, unique=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+"
     )
+    # Émetteur métier, d'après son jeton Microsoft (jamais stocké) : la
+    # personne n'a pas forcément de compte Awtodo.
+    submitted_by_name = models.CharField(max_length=150, blank=True, default="")
+    submitted_by_email = models.CharField(max_length=254, blank=True, default="")
+    submitted_by_oid = models.CharField(max_length=64, blank=True, default="", db_index=True)
     opened_at = models.DateTimeField(null=True, blank=True)
     closed_at = models.DateTimeField(null=True, blank=True)
 
@@ -136,14 +176,21 @@ class SheetQuestion(UUIDModel, TimeStampedModel, StatusLifecycleModel, QuestionD
 
 
 class ClientResponse(UUIDModel, TimeStampedModel, StatusLifecycleModel):
-    """Une réponse reçue via le lien public. `ecartee` = retirée des
-    résultats (spam, test), jamais supprimée."""
+    """Une réponse du métier : la phase Besoin (une seule, à l'envoi de la
+    fiche) ou la phase Satisfaction (une par personne, un nouvel envoi
+    remplace le précédent). `ecartee` = retirée des résultats, jamais
+    supprimée."""
+
+    PHASE_CHOICES = [("besoin", "Besoin"), ("satisfaction", "Satisfaction")]
 
     STATUS_CHOICES = [("retenue", "Retenue"), ("ecartee", "Écartée")]
     ACTIVE_STATUSES = frozenset({"retenue"})
 
     sheet = models.ForeignKey(EvaluationSheet, on_delete=models.PROTECT, related_name="client_responses")
+    phase = models.CharField(max_length=20, choices=PHASE_CHOICES, default="satisfaction")
     respondent_name = models.CharField(max_length=150)
+    respondent_email = models.CharField(max_length=254, blank=True, default="")
+    respondent_oid = models.CharField(max_length=64, blank=True, default="")
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="retenue")
 
     class Meta:
@@ -153,7 +200,8 @@ class ClientResponse(UUIDModel, TimeStampedModel, StatusLifecycleModel):
 
 
 class InternalEvaluation(UUIDModel, TimeStampedModel):
-    """Partie chef de projet : une seule par fiche, partagée par les chefs de projet."""
+    """Partie équipe projet : une seule par fiche, toutes phases confondues,
+    partagée par les personnes qui suivent la fiche."""
 
     sheet = models.OneToOneField(EvaluationSheet, on_delete=models.PROTECT, related_name="internal_evaluation")
     updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
