@@ -378,8 +378,7 @@
 }
 
 .sheet-workspace__actions button:not(.sheet-editor__primary),
-.sheet-workspace__notice button,
-.sheets-page__toolbar button:not(.evaluations-tab__new) {
+.sheet-workspace__notice button {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);

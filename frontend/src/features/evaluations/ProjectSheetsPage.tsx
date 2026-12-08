@@ -172,8 +172,8 @@ export function ProjectSheetsPage({ onOpenProject }: ProjectSheetsPageProps) {
               </div>
 
               <div className="sheets-page__toolbar">
-                <SearchInput value={search} onChange={setSearch} placeholder="Titre, émetteur ou projet" aria-label="Rechercher une fiche" />
                 <StatusFilterDropdown options={STATUS_OPTIONS} selected={statuses} onChange={setStatuses} />
+                <SearchInput value={search} onChange={setSearch} placeholder="Titre, émetteur ou projet" aria-label="Rechercher une fiche" />
                 {teamOptions.length > 1 && (
                   <div className="sheets-page__group-picker">
                     <Combobox options={teamOptions} value={teamFilter} onChange={setTeamFilter} placeholder="Tous les groupes" />
