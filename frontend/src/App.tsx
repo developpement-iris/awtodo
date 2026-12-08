@@ -238,7 +238,7 @@ function App() {
   if (route.name === "home") {
     return (
       <>
-        <HomePage onNavigate={handleNavigate} />
+        <HomePage onNavigate={handleNavigate} showSheets={showSheets} />
         {commandPalette}
       </>
     );

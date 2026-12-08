@@ -1,4 +1,4 @@
-import { AlertTriangle, BarChart3, CalendarDays, FolderKanban, ListChecks, LogOut, ShieldCheck, type LucideIcon } from "lucide-react";
+import { AlertTriangle, BarChart3, CalendarDays, ClipboardList, FolderKanban, ListChecks, LogOut, ShieldCheck, type LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { getIncidents, getProjects, getTasks } from "../../api/client";
 import awtodoLogo from "../../assets/awtodo-logo.png";
@@ -12,6 +12,8 @@ import "./HomePage.css";
 
 interface HomePageProps {
   onNavigate: (view: ViewName, options?: { incidentId?: string }) => void;
+  /** Menu « Fiches projets », même condition que la barre d'onglets (App.tsx). */
+  showSheets?: boolean;
 }
 
 const URGENT_PRIORITIES = new Set(["haute", "critique"]);
@@ -110,8 +112,10 @@ function TypewriterGreeting({ name }: { name: string }) {
 // c'est un compromis pragmatique (le calque oblique est une ligne droite à
 // pente fixe, un vrai alignement au pixel près demanderait un clip-path par
 // carte dépendant du ratio d'écran, hors de proportion pour cet habillage).
-const TAB_TOP_MIN = 16;
-const TAB_TOP_MAX = 80;
+// Plage élargie (16–80 % auparavant) pour loger 7 onglets depuis l'ajout des
+// Fiches projets sans que les cartes se chevauchent.
+const TAB_TOP_MIN = 10;
+const TAB_TOP_MAX = 84;
 const OBLIQUE_OUTER_TOP = 53.6;
 const OBLIQUE_SLOPE = 8;
 const TAB_OVERLAP_PX = 48;
@@ -135,7 +139,7 @@ interface QuickAccessTab {
   onClick: () => void;
 }
 
-export function HomePage({ onNavigate }: HomePageProps) {
+export function HomePage({ onNavigate, showSheets = false }: HomePageProps) {
   const { currentUser, logout } = useCurrentUser();
   const [projects, setProjects] = useState<Project[] | null>(null);
   // Listes complètes (mes tâches assignées / incidents ouverts) — le filtrage
@@ -255,6 +259,17 @@ export function HomePage({ onNavigate }: HomePageProps) {
       description: "Votre calendrier et le planning des projets",
       onClick: () => onNavigate("planning"),
     },
+    ...(showSheets
+      ? [
+          {
+            key: "sheets",
+            icon: ClipboardList,
+            name: "Fiches projets",
+            description: "Besoins du métier, suivi et satisfaction",
+            onClick: () => onNavigate("sheets"),
+          } satisfies QuickAccessTab,
+        ]
+      : []),
     {
       key: "stats",
       icon: BarChart3,
